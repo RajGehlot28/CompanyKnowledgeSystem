@@ -1,0 +1,50 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+dist/
+build/
+coverage/
+
+# Local runtime data & uploaded docs
+rag_backend/qdrant_storage/
+qdrant_storage/
+rag_backend/company_docs/**/*
+!rag_backend/company_docs/README.md
+!rag_backend/company_docs/all/
+!rag_backend/company_docs/all/.gitkeep
+!rag_backend/company_docs/admin_only/
+!rag_backend/company_docs/admin_only/.gitkeep
+node_backend/data/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.tmp
+*.zip
+*.tar.gz
+
+# OS & editor
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,39 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python virtualenvs & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local vector database storage
+qdrant_storage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.tmp
+
+# Local company documents (keep folder structure & README only)
+company_docs/**/*
+!company_docs/README.md
+!company_docs/all/
+!company_docs/all/.gitkeep
+!company_docs/admin_only/
+!company_docs/admin_only/.gitkeep
+*.zip
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

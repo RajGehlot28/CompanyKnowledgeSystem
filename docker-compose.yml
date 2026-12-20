@@ -1,0 +1,73 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.13.6
+    container_name: eki-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rag-backend:
+    build:
+      context: ./rag_backend
+      dockerfile: Dockerfile
+    container_name: eki-rag-backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      RAG_HOST: 0.0.0.0
+      RAG_PORT: "8000"
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-enterprise_knowledge}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-sentence_transformers}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      CHUNK_SIZE: ${CHUNK_SIZE:-1000}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-150}
+      TOP_K: ${TOP_K:-5}
+      MIN_SIMILARITY_SCORE: ${MIN_SIMILARITY_SCORE:-0.25}
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  node-backend:
+    build:
+      context: .
+      dockerfile: node_backend/Dockerfile
+    container_name: eki-node-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      RAG_SERVICE_URL: http://rag-backend:8000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      DATABASE_URL: ${DATABASE_URL}
+      DB_SSL: ${DB_SSL:-true}
+      DB_SSL_REJECT_UNAUTHORIZED: ${DB_SSL_REJECT_UNAUTHORIZED:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_USER_USERNAME: ${SEED_USER_USERNAME:-employee}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - rag-backend
+
+volumes:
+  qdrant_data:

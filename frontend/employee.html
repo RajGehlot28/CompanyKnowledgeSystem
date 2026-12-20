@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Employee Portal — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body data-portal="employee">
+  <main class="login-wrapper">
+    <section class="login-card" aria-labelledby="portalTitle">
+      <div class="login-brand">
+        <div class="brand-mark" aria-hidden="true">EK</div>
+        <span class="portal-pill portal-pill-employee">Employee Portal</span>
+        <h1 id="portalTitle">Enterprise Knowledge Platform</h1>
+        <p id="portalSubtitle" class="muted">Sign in to ask questions grounded in company documents.</p>
+      </div>
+
+      <!-- Toggle between Login and Sign Up -->
+      <div class="mode-toggle" role="tablist" aria-label="Employee authentication mode">
+        <button id="showLoginTab" type="button" class="toggle-btn active" role="tab" aria-selected="true">
+          Login
+        </button>
+        <button id="showSignupTab" type="button" class="toggle-btn" role="tab" aria-selected="false">
+          Sign Up
+        </button>
+      </div>
+
+      <!-- Employee Login Form -->
+      <form id="loginForm" class="stack" autocomplete="off">
+        <label class="field">
+          <span>Username</span>
+          <input id="loginUsername" name="username" type="text" placeholder="Enter your username" required />
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <input id="loginPassword" name="password" type="password" placeholder="Enter your password" required />
+        </label>
+
+        <div id="loginError" class="alert alert-error hidden" role="alert"></div>
+
+        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Login as Employee</button>
+      </form>
+
+      <!-- Employee Sign Up Form -->
+      <form id="signupForm" class="stack hidden" autocomplete="off">
+        <label class="field">
+          <span>Username</span>
+          <input
+            id="signupUsername"
+            name="username"
+            type="text"
+            minlength="3"
+            maxlength="50"
+            placeholder="Choose a username (3-50 chars)"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <input
+            id="signupPassword"
+            name="password"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            placeholder="Minimum 8 characters"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span>Confirm Password</span>
+          <input
+            id="signupConfirmPassword"
+            name="confirmPassword"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            placeholder="Re-enter password"
+            required
+          />
+        </label>
+
+        <div id="signupError" class="alert alert-error hidden" role="alert"></div>
+
+        <button id="signupBtn" type="submit" class="btn btn-primary btn-full">Create Employee Account</button>
+      </form>
+
+      <div class="portal-switch">
+        <span>Are you an administrator?</span>
+        <a href="./admin.html" class="portal-link">Switch to Admin Login →</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/auth.js"></script>
+</body>
+</html>

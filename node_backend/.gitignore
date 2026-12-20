@@ -1,0 +1,27 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies & logs
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# Build, coverage & local data
+dist/
+build/
+coverage/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.tmp
+
+# OS
+.DS_Store
+Thumbs.db
