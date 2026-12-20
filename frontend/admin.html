@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Login — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body data-portal="admin">
+  <main class="login-wrapper">
+    <section class="login-card login-card-admin" aria-labelledby="portalTitle">
+      <div class="login-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <span class="portal-pill portal-pill-admin">Admin Portal</span>
+        <h1 id="portalTitle">Administrator Sign In</h1>
+        <p class="muted">Access all company documents, including confidential admin records.</p>
+      </div>
+
+      <!-- Admin Login ONLY (no public signup) -->
+      <form id="loginForm" class="stack" autocomplete="off">
+        <label class="field">
+          <span>Admin Username</span>
+          <input id="loginUsername" name="username" type="text" placeholder="Enter admin username" required />
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <input id="loginPassword" name="password" type="password" placeholder="Enter admin password" required />
+        </label>
+
+        <div id="loginError" class="alert alert-error hidden" role="alert"></div>
+
+        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Login as Admin</button>
+      </form>
+
+      <div class="info-note admin-note">
+        Public sign up is disabled for administrator accounts. Use the assigned admin credentials.
+      </div>
+
+      <div class="portal-switch">
+        <span>Signing in as an employee?</span>
+        <a href="./employee.html" class="portal-link">← Employee Login / Sign Up</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/auth.js"></script>
+</body>
+</html>

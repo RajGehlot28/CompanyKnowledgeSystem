@@ -1,0 +1,42 @@
+"use strict";
+
+const { loadConfig } = require("./config");
+const { createDatabase } = require("./db/database");
+const { RagClient } = require("./services/ragClient");
+const { createApp } = require("./app");
+const logger = require("./logger");
+
+async function main() {
+  const config = loadConfig();
+  const database = await createDatabase(config);
+  const ragClient = new RagClient({
+    baseUrl: config.ragServiceUrl,
+    internalApiKey: config.internalApiKey,
+    timeoutMs: config.ragTimeoutMs,
+  });
+
+  const app = createApp({ config, database, ragClient });
+  const server = app.listen(config.port, () => {
+    logger.info(`Node backend listening on http://127.0.0.1:${config.port}`);
+    logger.info(`Forwarding RAG requests to ${config.ragServiceUrl}`);
+  });
+
+  const shutdown = () => {
+    logger.info("Shutting down Node backend...");
+    server.close(async () => {
+      try {
+        await database.close();
+      } finally {
+        process.exit(0);
+      }
+    });
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main().catch((err) => {
+  logger.error(`Failed to start Node backend: ${err.message}`);
+  process.exit(1);
+});

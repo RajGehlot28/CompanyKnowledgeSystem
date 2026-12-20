@@ -1,0 +1,344 @@
+"""Qdrant vector database operations with role-based payload filtering."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+import uuid
+
+from qdrant_client import AsyncQdrantClient
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchAny,
+    MatchValue,
+    PointStruct,
+    VectorParams,
+)
+
+from app.config import Settings
+from app.exceptions import VectorStoreError
+from app.logger import get_logger
+from app.text_chunker import TextChunk
+
+logger = get_logger(__name__)
+
+_UPSERT_BATCH_SIZE = 100
+_SCROLL_BATCH_SIZE = 250
+
+
+@dataclass(frozen=True)
+class DocumentMetadata:
+    """Document-level metadata stored on each chunk payload in Qdrant."""
+
+    document_id: str
+    filename: str
+    file_type: str
+    upload_timestamp: str
+    content_hash: str
+    allowed_roles: list[str]
+    access_level: str
+    chunk_count: int
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """Single vector similarity search result returned by Qdrant."""
+
+    text: str
+    document_id: str
+    filename: str
+    page: int | None
+    chunk_index: int
+    score: float
+
+
+class QdrantStore:
+    """Async Qdrant wrapper handling collection setup, CRUD, and vector search."""
+
+    def __init__(
+        self,
+        collection_name: str,
+        vector_size: int,
+        client: AsyncQdrantClient,
+    ) -> None:
+        self.collection_name = collection_name
+        self.vector_size = vector_size
+        self.client = client
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "QdrantStore":
+        """Create a QdrantStore using server URL or local disk storage."""
+        if settings.qdrant_url:
+            logger.info("Connecting to Qdrant server collection '%s'", settings.qdrant_collection)
+            client = AsyncQdrantClient(
+                url=settings.qdrant_url,
+                api_key=settings.qdrant_api_key or None,
+            )
+        else:
+            Path(settings.qdrant_local_path).mkdir(parents=True, exist_ok=True)
+            logger.info("Using local Qdrant storage collection '%s'", settings.qdrant_collection)
+            client = AsyncQdrantClient(path=settings.qdrant_local_path)
+
+        return cls(
+            collection_name=settings.qdrant_collection,
+            vector_size=settings.embedding_dimension,
+            client=client,
+        )
+
+    async def ensure_collection(self) -> None:
+        """Create the target collection if it does not already exist."""
+        try:
+            response = await self.client.get_collections()
+            existing = {col.name for col in response.collections}
+            if self.collection_name not in existing:
+                await self.client.create_collection(
+                    collection_name=self.collection_name,
+                    vectors_config=VectorParams(
+                        size=self.vector_size,
+                        distance=Distance.COSINE,
+                    ),
+                )
+                logger.info(
+                    "Created Qdrant collection '%s' (dim=%d)",
+                    self.collection_name,
+                    self.vector_size,
+                )
+        except Exception as exc:
+            raise VectorStoreError("Unable to initialize Qdrant collection.") from exc
+
+    async def is_healthy(self) -> bool:
+        try:
+            await self.client.get_collections()
+            return True
+        except Exception:
+            return False
+
+    async def find_by_content_hash(self, content_hash: str) -> str | None:
+        """Return existing filename if a document with the same SHA-256 hash exists."""
+        await self.ensure_collection()
+        try:
+            points, _ = await self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=Filter(
+                    must=[
+                        FieldCondition(
+                            key="content_hash",
+                            match=MatchValue(value=content_hash),
+                        )
+                    ]
+                ),
+                limit=1,
+                with_payload=["filename"],
+                with_vectors=False,
+            )
+            if points:
+                return str((points[0].payload or {}).get("filename", "existing document"))
+            return None
+        except Exception as exc:
+            raise VectorStoreError("Failed to check for duplicate documents in Qdrant.") from exc
+
+    async def upsert_document(
+        self,
+        metadata: DocumentMetadata,
+        chunks: list[TextChunk],
+        embeddings: list[list[float]],
+    ) -> None:
+        """Insert all chunk embeddings and metadata for a document in batches."""
+        if len(chunks) != len(embeddings):
+            raise ValueError("Chunks and embeddings count must match.")
+
+        await self.ensure_collection()
+
+        points: list[PointStruct] = []
+        for chunk, vector in zip(chunks, embeddings):
+            points.append(
+                PointStruct(
+                    id=str(uuid.uuid4()),
+                    vector=vector,
+                    payload={
+                        "document_id": metadata.document_id,
+                        "filename": metadata.filename,
+                        "file_type": metadata.file_type,
+                        "upload_timestamp": metadata.upload_timestamp,
+                        "content_hash": metadata.content_hash,
+                        "allowed_roles": metadata.allowed_roles,
+                        "access_level": metadata.access_level,
+                        "chunk_count": metadata.chunk_count,
+                        "chunk_index": chunk.chunk_index,
+                        "page": chunk.page,
+                        "text": chunk.text,
+                    },
+                )
+            )
+
+        try:
+            # uploading in batches to avoid timeouts on large documents
+            for start in range(0, len(points), _UPSERT_BATCH_SIZE):
+                batch = points[start : start + _UPSERT_BATCH_SIZE]
+                await self.client.upsert(
+                    collection_name=self.collection_name,
+                    points=batch,
+                )
+            logger.info(
+                "Stored %d chunks for document_id=%s (%s)",
+                len(points),
+                metadata.document_id,
+                metadata.filename,
+            )
+        except Exception as exc:
+            raise VectorStoreError("Failed to store document vectors in Qdrant.") from exc
+
+    async def search(
+        self,
+        query_vector: list[float],
+        top_k: int,
+        role: str,
+    ) -> list[SearchHit]:
+        """Run pure vector similarity search restricted to chunks authorized for role."""
+        await self.ensure_collection()
+        role_filter = Filter(
+            must=[
+                FieldCondition(
+                    key="allowed_roles",
+                    match=MatchAny(any=[role]),
+                )
+            ]
+        )
+        try:
+            response = await self.client.query_points(
+                collection_name=self.collection_name,
+                query=query_vector,
+                query_filter=role_filter,
+                limit=top_k,
+                with_payload=True,
+            )
+        except Exception as exc:
+            raise VectorStoreError("Vector similarity search failed in Qdrant.") from exc
+
+        hits: list[SearchHit] = []
+        for point in response.points:
+            payload: dict[str, Any] = point.payload or {}
+            text = str(payload.get("text", "")).strip()
+            if not text:
+                continue
+            hits.append(
+                SearchHit(
+                    text=text,
+                    document_id=str(payload.get("document_id", "")),
+                    filename=str(payload.get("filename", "unknown")),
+                    page=payload.get("page"),
+                    chunk_index=int(payload.get("chunk_index", 0)),
+                    score=float(point.score),
+                )
+            )
+        return hits
+
+    async def list_documents(self, role: str) -> list[DocumentMetadata]:
+        """List unique documents visible to the given role, newest first."""
+        await self.ensure_collection()
+        scroll_filter = None
+        if role != "admin":
+            scroll_filter = Filter(
+                must=[
+                    FieldCondition(
+                        key="allowed_roles",
+                        match=MatchAny(any=[role]),
+                    )
+                ]
+            )
+
+        documents: dict[str, DocumentMetadata] = {}
+        offset = None
+
+        try:
+            while True:
+                points, offset = await self.client.scroll(
+                    collection_name=self.collection_name,
+                    scroll_filter=scroll_filter,
+                    limit=_SCROLL_BATCH_SIZE,
+                    offset=offset,
+                    with_payload=[
+                        "document_id",
+                        "filename",
+                        "file_type",
+                        "upload_timestamp",
+                        "content_hash",
+                        "allowed_roles",
+                        "access_level",
+                        "chunk_count",
+                    ],
+                    with_vectors=False,
+                )
+                for point in points:
+                    payload = point.payload or {}
+                    doc_id = str(payload.get("document_id", ""))
+                    if doc_id and doc_id not in documents:
+                        documents[doc_id] = DocumentMetadata(
+                            document_id=doc_id,
+                            filename=str(payload.get("filename", "unknown")),
+                            file_type=str(payload.get("file_type", "")),
+                            upload_timestamp=str(payload.get("upload_timestamp", "")),
+                            content_hash=str(payload.get("content_hash", "")),
+                            allowed_roles=list(payload.get("allowed_roles", ["admin"])),
+                            access_level=str(payload.get("access_level", "admin_only")),
+                            chunk_count=int(payload.get("chunk_count", 0)),
+                        )
+                if offset is None:
+                    break
+        except Exception as exc:
+            raise VectorStoreError("Failed to list documents from Qdrant.") from exc
+
+        return sorted(
+            documents.values(),
+            key=lambda item: item.upload_timestamp,
+            reverse=True,
+        )
+
+    async def document_exists(self, document_id: str) -> bool:
+        """Check whether any chunks exist for the given document_id."""
+        await self.ensure_collection()
+        try:
+            points, _ = await self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=Filter(
+                    must=[
+                        FieldCondition(
+                            key="document_id",
+                            match=MatchValue(value=document_id),
+                        )
+                    ]
+                ),
+                limit=1,
+                with_payload=False,
+                with_vectors=False,
+            )
+            return bool(points)
+        except Exception as exc:
+            raise VectorStoreError("Failed to check document existence in Qdrant.") from exc
+
+    async def delete_document(self, document_id: str) -> bool:
+        """Delete all vector points belonging to document_id."""
+        exists = await self.document_exists(document_id)
+        if not exists:
+            return False
+
+        try:
+            await self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=Filter(
+                    must=[
+                        FieldCondition(
+                            key="document_id",
+                            match=MatchValue(value=document_id),
+                        )
+                    ]
+                ),
+            )
+            logger.info("Deleted vectors for document_id=%s", document_id)
+            return True
+        except Exception as exc:
+            raise VectorStoreError("Failed to delete document vectors from Qdrant.") from exc
+
+    async def close(self) -> None:
+        await self.client.close()
