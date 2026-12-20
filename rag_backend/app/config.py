@@ -10,6 +10,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 VALID_ROLES: FrozenSet[str] = frozenset({"admin", "user"})
+VALID_DEPARTMENTS: FrozenSet[str] = frozenset({"general", "hr", "sales", "legal", "executive"})
+VALID_SENSITIVITIES: FrozenSet[str] = frozenset({"public", "internal", "confidential"})
+VALID_ACL_TAGS: FrozenSet[str] = frozenset({"admin", "all", "general", "hr", "sales", "legal"})
+EMPLOYEE_ACL_TAGS: FrozenSet[str] = frozenset({"all", "general", "hr", "sales", "legal"})
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "I couldn't find sufficient information in the uploaded documents to answer this question."

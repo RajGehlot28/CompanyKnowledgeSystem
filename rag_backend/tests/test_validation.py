@@ -1,4 +1,4 @@
-"""Tests for upload validation, sanitization, and secret log redaction."""
+"""Tests for upload validation, sanitization, ACL tags, and secret log redaction."""
 
 import logging
 
@@ -6,7 +6,15 @@ import pytest
 
 from app.exceptions import ValidationError
 from app.logger import SecretRedactingFilter
-from app.validation import resolve_allowed_roles, sanitize_filename, validate_upload
+from app.validation import (
+    normalize_allowed_roles,
+    resolve_allowed_roles,
+    sanitize_filename,
+    validate_caller_match_roles,
+    validate_department,
+    validate_sensitivity,
+    validate_upload,
+)
 
 
 def test_sanitize_filename_blocks_path_traversal():
@@ -41,11 +49,22 @@ def test_validate_upload_rejects_disguised_pdf_and_binary_txt():
         validate_upload("binary.txt", b"abc\x00def", max_bytes=1024)
 
 
-def test_resolve_allowed_roles():
-    assert resolve_allowed_roles("all") == ("all", ["admin", "user"])
+def test_resolve_allowed_roles_and_acl_tags():
+    assert resolve_allowed_roles("all") == ("all", ["admin", "all"])
     assert resolve_allowed_roles("admin_only") == ("admin_only", ["admin"])
+    assert resolve_allowed_roles("all", ["sales"]) == ("department", ["admin", "sales"])
+    assert normalize_allowed_roles('["hr", "sales"]') == ["admin", "hr", "sales"]
+    assert validate_caller_match_roles("admin", None) == ["admin"]
+    assert validate_caller_match_roles("user", "all,sales") == ["all", "sales"]
+
     with pytest.raises(ValidationError):
         resolve_allowed_roles("superadmin")
+    with pytest.raises(ValidationError):
+        validate_caller_match_roles("user", "admin")
+    with pytest.raises(ValidationError):
+        validate_department("unknown")
+    with pytest.raises(ValidationError):
+        validate_sensitivity("secret")
 
 
 def test_logger_redacts_secret_values():

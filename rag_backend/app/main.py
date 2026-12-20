@@ -1,11 +1,11 @@
-"""FastAPI application entry point for the Enterprise Knowledge RAG backend."""
+"""FastAPI application entry point for the Enterprise Knowledge RAG backend (V2)."""
 
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from app.auth import Role, make_auth_dependencies
+from app.auth import CallerContext, Role, make_auth_dependencies
 from app.config import Settings, load_settings
 from app.embedding_service import EmbeddingProvider, create_embedding_provider
 from app.exceptions import AppError, NotFoundError, ValidationError
@@ -19,10 +19,13 @@ from app.schemas import (
     AskRequest,
     AskResponse,
     DeleteDocumentResponse,
+    DocumentInfo,
     DocumentListResponse,
     HealthResponse,
+    UpdateDocumentMetadataRequest,
     UploadResponse,
 )
+from app.validation import normalize_allowed_roles, validate_caller_match_roles
 
 logger = get_logger(__name__)
 
@@ -59,7 +62,7 @@ def create_app(
         vector_store=active_store,
     )
 
-    _, get_caller_role, get_admin_role = make_auth_dependencies(active_settings)
+    _, get_caller_context, get_admin_role = make_auth_dependencies(active_settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -71,8 +74,8 @@ def create_app(
         await active_store.close()
 
     app = FastAPI(
-        title="Enterprise Knowledge Intelligence Platform - RAG API (V1)",
-        version="1.0.0",
+        title="Enterprise Knowledge Intelligence Platform - RAG API (V2)",
+        version="2.0.0",
         lifespan=lifespan,
     )
 
@@ -101,6 +104,9 @@ def create_app(
     async def upload_documents(
         files: list[UploadFile] = File(...),
         access_level: str = Form(default="all"),
+        department: str = Form(default="general"),
+        sensitivity: str = Form(default="internal"),
+        allowed_roles: str | None = Form(default=None),
         _: Role = Depends(get_admin_role),
     ) -> UploadResponse:
         if not files:
@@ -113,19 +119,47 @@ def create_app(
         payloads: list[tuple[str | None, bytes]] = []
         max_read = active_settings.max_file_size_bytes + 1
         for upload in files:
-            # Read at most max_bytes + 1 so oversized uploads cannot exhaust RAM
             data = await upload.read(max_read)
             payloads.append((upload.filename, data))
             await upload.close()
 
-        return await ingestion_service.ingest_files(payloads, access_level=access_level)
+        return await ingestion_service.ingest_files(
+            payloads,
+            access_level=access_level,
+            department=department,
+            sensitivity=sensitivity,
+            allowed_roles=allowed_roles,
+        )
 
     @app.get("/documents", response_model=DocumentListResponse)
     async def list_documents(
-        role: Role = Depends(get_caller_role),
+        caller: CallerContext = Depends(get_caller_context),
     ) -> DocumentListResponse:
-        docs = await active_store.list_documents(role=role)
+        docs = await active_store.list_documents(
+            role=caller.role,
+            match_roles=caller.allowed_roles,
+        )
         return DocumentListResponse(documents=[metadata_to_schema(d) for d in docs])
+
+    @app.patch("/documents/{document_id}", response_model=DocumentInfo)
+    async def update_document_metadata(
+        document_id: str,
+        request: UpdateDocumentMetadataRequest,
+        _: Role = Depends(get_admin_role),
+    ) -> DocumentInfo:
+        if not document_id or len(document_id) > 100:
+            raise ValidationError("Invalid document ID.")
+
+        normalized_roles = normalize_allowed_roles(request.allowed_roles)
+        updated = await active_store.update_document_metadata(
+            document_id=document_id,
+            department=request.department,
+            sensitivity=request.sensitivity,
+            allowed_roles=normalized_roles,
+        )
+        if updated is None:
+            raise NotFoundError("Document not found.")
+        return metadata_to_schema(updated)
 
     @app.delete("/documents/{document_id}", response_model=DeleteDocumentResponse)
     async def delete_document(
@@ -148,17 +182,27 @@ def create_app(
     @app.post("/ask", response_model=AskResponse)
     async def ask_question(
         request: AskRequest,
-        header_role: Role = Depends(get_caller_role),
+        caller: CallerContext = Depends(get_caller_context),
     ) -> AskResponse:
-        # Reject mismatched role claims between header and body
-        if request.role != header_role:
+        if request.role != caller.role:
             raise ValidationError("Role mismatch between request header and body.")
         cleaned = request.question.strip()
         if not cleaned:
             raise ValidationError("Question cannot be empty.")
 
+        match_roles = caller.allowed_roles
+        if request.allowed_roles is not None:
+            body_roles = validate_caller_match_roles(caller.role, request.allowed_roles)
+            if caller.role != "admin" and body_roles != caller.allowed_roles:
+                raise ValidationError("Allowed roles mismatch between header and body.")
+            match_roles = body_roles
+
         pipeline = RAGPipeline(retriever=retriever, llm_provider=_get_llm())
-        return await pipeline.ask(question=cleaned, role=header_role)
+        return await pipeline.ask(
+            question=cleaned,
+            role=caller.role,
+            match_roles=match_roles,
+        )
 
     return app
 

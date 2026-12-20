@@ -1,4 +1,4 @@
-"""Tests for Qdrant insertion, duplicate detection, role-filtered retrieval, and deletion."""
+"""Tests for Qdrant insertion, duplicate detection, department ACL isolation, ACL updates, and deletion."""
 
 import asyncio
 
@@ -8,7 +8,7 @@ from app.retriever import VectorRetriever
 from tests.conftest import make_memory_store
 
 
-def test_insert_retrieve_role_filter_and_delete(test_settings, fake_embeddings):
+def test_insert_retrieve_department_acl_update_and_delete(test_settings, fake_embeddings):
     async def scenario():
         store = make_memory_store()
         try:
@@ -23,12 +23,23 @@ def test_insert_retrieve_role_filter_and_delete(test_settings, fake_embeddings):
             public_doc = await ingestion.ingest_file(
                 "remote_policy.txt",
                 b"Remote work policy allows employees two remote work days per week.",
-                access_level="all",
+                department="general",
+                sensitivity="internal",
+                allowed_roles=["admin", "all"],
+            )
+            sales_doc = await ingestion.ingest_file(
+                "sales_pricing.txt",
+                b"Onboarding bonus health insurance sales details.",
+                department="sales",
+                sensitivity="internal",
+                allowed_roles=["admin", "sales"],
             )
             admin_doc = await ingestion.ingest_file(
                 "executive_payroll.txt",
                 b"Confidential executive payroll bonus policy details for leadership.",
-                access_level="admin_only",
+                department="executive",
+                sensitivity="confidential",
+                allowed_roles=["admin"],
             )
 
             # Duplicate content upload must be rejected
@@ -36,41 +47,54 @@ def test_insert_retrieve_role_filter_and_delete(test_settings, fake_embeddings):
                 await ingestion.ingest_file(
                     "copy_of_policy.txt",
                     b"Remote work policy allows employees two remote work days per week.",
-                    access_level="all",
+                    allowed_roles=["admin", "all"],
                 )
                 raise AssertionError("Expected DuplicateDocumentError")
             except DuplicateDocumentError:
                 pass
 
-            # Listing respects role visibility
-            user_docs = await store.list_documents(role="user")
-            admin_docs = await store.list_documents(role="admin")
-            assert [d.document_id for d in user_docs] == [public_doc.document_id]
+            # Department isolation on listing
+            hr_docs = await store.list_documents(role="user", match_roles=["all", "hr"])
+            sales_docs = await store.list_documents(role="user", match_roles=["all", "sales"])
+            admin_docs = await store.list_documents(role="admin", match_roles=["admin"])
+            assert {d.document_id for d in hr_docs} == {public_doc.document_id}
+            assert {d.document_id for d in sales_docs} == {public_doc.document_id, sales_doc.document_id}
             assert {d.document_id for d in admin_docs} == {
                 public_doc.document_id,
+                sales_doc.document_id,
                 admin_doc.document_id,
             }
 
-            # Standard user can retrieve public doc, cannot retrieve admin-only doc
-            user_public_hits = await retriever.retrieve("remote work policy", role="user")
-            assert len(user_public_hits) == 1
-            assert user_public_hits[0].document_id == public_doc.document_id
+            # HR cannot retrieve sales-only or admin-only chunks
+            assert await retriever.retrieve("executive payroll bonus", role="user", match_roles=["all", "hr"]) == []
+            assert await retriever.retrieve("onboarding bonus health insurance", role="user", match_roles=["all", "hr"]) == []
 
-            user_admin_hits = await retriever.retrieve("executive payroll bonus", role="user")
-            assert user_admin_hits == []
+            # Sales can retrieve sales-only doc
+            sales_hits = await retriever.retrieve("onboarding bonus health insurance", role="user", match_roles=["all", "sales"])
+            assert len(sales_hits) == 1
+            assert sales_hits[0].document_id == sales_doc.document_id
 
-            # Admin can retrieve admin-only doc
-            admin_hits = await retriever.retrieve("executive payroll bonus", role="admin")
-            assert len(admin_hits) == 1
-            assert admin_hits[0].document_id == admin_doc.document_id
+            # Live ACL metadata update shares sales doc with HR without re-embedding
+            updated = await store.update_document_metadata(
+                document_id=sales_doc.document_id,
+                department="sales",
+                sensitivity="internal",
+                allowed_roles=["admin", "hr", "sales"],
+            )
+            assert updated is not None
+            assert set(updated.allowed_roles) == {"admin", "hr", "sales"}
+            hr_hits_after = await retriever.retrieve(
+                "onboarding bonus health insurance",
+                role="user",
+                match_roles=["all", "hr"],
+            )
+            assert len(hr_hits_after) == 1
 
             # Delete removes associated vectors completely
             deleted = await store.delete_document(public_doc.document_id)
             assert deleted is True
             assert await store.delete_document(public_doc.document_id) is False
-
-            hits_after_delete = await retriever.retrieve("remote work policy", role="admin")
-            assert hits_after_delete == []
+            assert await retriever.retrieve("remote work policy", role="admin", match_roles=["admin"]) == []
         finally:
             await store.close()
 

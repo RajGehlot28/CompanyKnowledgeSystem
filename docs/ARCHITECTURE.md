@@ -1,8 +1,20 @@
-# Architecture Documentation — V1
+# Architecture Documentation — V2
 
-## 1. System Overview
+## 1. System Overview (V2: RBAC, Department ACLs & Dashboards)
 
-This V1 implementation follows a clean three-layer architecture tailored to the requested stack:
+V2 builds directly on V1 with industry-standard document-level ACL metadata synced across PostgreSQL and Qdrant:
+
+- **PostgreSQL (`node_backend/src/db/database.js`):**
+  - `users`: `id`, `username`, `password_hash`, `role` (`admin` | `user`), `department` (`general` | `hr` | `sales` | `legal`), `created_at`
+  - `sessions`: `token_hash` (SHA-256), `user_id`, `expires_at`, `created_at`
+  - `documents`: `document_id`, `filename`, `file_type`, `department`, `sensitivity` (`public` | `internal` | `confidential`), `allowed_roles` (`TEXT[]`, GIN-indexed, always contains `'admin'`), `chunk_count`, `content_hash`, `uploaded_by`, `created_at`
+- **Qdrant (`rag_backend/app/qdrant_store.py`):**
+  - Stores `department`, `sensitivity`, and `allowed_roles` on every chunk payload.
+  - Pre-filters every vector search with `MatchAny(any=effective_roles)` (`["admin"]` for admins; `["all", user.department]` for employees).
+  - Supports live permission updates (`PATCH /documents/{id}` → Qdrant `set_payload`) with zero re-embedding.
+- **Dashboards (`frontend/`):**
+  - `/employee.html` (Login & Sign Up with department selection) → `/index.html` (Employee Dashboard)
+  - `/admin.html` (Login only) → `/admin-dashboard.html` (Admin Console: Documents & ACLs, Users & Departments, Ask AI)
 
 1. **Frontend (`frontend/`)** — Vanilla HTML, CSS, and JavaScript served from the same origin as the Node backend.
 2. **Node.js Gateway & Auth Service (`node_backend/`)** — Handles login/logout, manages `users` and `sessions` in PostgreSQL (`pg`, Render Cloud Postgres SSL-ready), looks up the authenticated user's `role` from the database by `user_id`, enforces RBAC on document routes, and proxies authorized requests to the Python RAG backend.

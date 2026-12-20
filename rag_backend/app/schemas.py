@@ -1,21 +1,25 @@
-"""Pydantic models for API requests and responses."""
+"""Pydantic models for API requests and responses (V2 ACL metadata)."""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 UserRole = Literal["admin", "user"]
-AccessLevel = Literal["all", "admin_only"]
+Department = Literal["general", "hr", "sales", "legal", "executive"]
+Sensitivity = Literal["public", "internal", "confidential"]
+AccessLevel = Literal["all", "department", "admin_only"]
 
 
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     role: UserRole
+    allowed_roles: list[str] | None = None
 
 
 class Citation(BaseModel):
     document_id: str
     filename: str
+    department: str = "general"
     pages: list[int] = Field(default_factory=list)
     score: float
     excerpt: str
@@ -33,9 +37,18 @@ class DocumentInfo(BaseModel):
     filename: str
     file_type: str
     upload_timestamp: str
-    allowed_roles: list[UserRole]
+    department: Department = "general"
+    sensitivity: Sensitivity = "internal"
+    allowed_roles: list[str]
     access_level: AccessLevel
     chunk_count: int
+    content_hash: str = ""
+
+
+class UpdateDocumentMetadataRequest(BaseModel):
+    department: Department
+    sensitivity: Sensitivity
+    allowed_roles: list[str] = Field(..., min_length=1)
 
 
 class UploadResultItem(BaseModel):

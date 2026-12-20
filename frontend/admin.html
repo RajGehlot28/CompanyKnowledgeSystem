@@ -7,42 +7,63 @@
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body data-portal="admin">
-  <main class="login-wrapper">
-    <section class="login-card login-card-admin" aria-labelledby="portalTitle">
-      <div class="login-brand">
+  <div class="auth-page">
+    <aside class="auth-hero auth-hero-admin">
+      <div class="hero-brand">
         <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
-        <span class="portal-pill portal-pill-admin">Admin Portal</span>
-        <h1 id="portalTitle">Administrator Sign In</h1>
-        <p class="muted">Access all company documents, including confidential admin records.</p>
+        <span>Enterprise Knowledge · Admin</span>
       </div>
 
-      <!-- Admin Login ONLY (no public signup) -->
-      <form id="loginForm" class="stack" autocomplete="off">
-        <label class="field">
-          <span>Admin Username</span>
-          <input id="loginUsername" name="username" type="text" placeholder="Enter admin username" required />
-        </label>
-
-        <label class="field">
-          <span>Password</span>
-          <input id="loginPassword" name="password" type="password" placeholder="Enter admin password" required />
-        </label>
-
-        <div id="loginError" class="alert alert-error hidden" role="alert"></div>
-
-        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Login as Admin</button>
-      </form>
-
-      <div class="info-note admin-note">
-        Public sign up is disabled for administrator accounts. Use the assigned admin credentials.
+      <div class="hero-copy">
+        <h2>Full governance over documents, permissions, and teams.</h2>
+        <p>
+          Upload company knowledge, manage department-level ACL tags synced live to Qdrant and PostgreSQL, and assign employee departments.
+        </p>
+        <ul class="hero-points">
+          <li><span class="hero-dot"></span>Multi-file PDF, DOCX, and TXT upload with ACL metadata</li>
+          <li><span class="hero-dot"></span>Edit allowed roles live without re-embedding vectors</li>
+          <li><span class="hero-dot"></span>Centralized user department management &amp; full Q&amp;A access</li>
+        </ul>
       </div>
 
-      <div class="portal-switch">
-        <span>Signing in as an employee?</span>
-        <a href="./employee.html" class="portal-link">← Employee Login / Sign Up</a>
-      </div>
-    </section>
-  </main>
+      <div class="hero-footer">Administrator Access Only · No Public Sign Up</div>
+    </aside>
+
+    <main class="auth-panel">
+      <section class="auth-card auth-card-admin" aria-labelledby="portalTitle">
+        <div class="auth-header">
+          <span class="portal-pill portal-pill-admin">Admin Portal</span>
+          <h1 id="portalTitle">Administrator Sign In</h1>
+          <p>Use your assigned admin credentials to manage the knowledge platform.</p>
+        </div>
+
+        <form id="loginForm" class="stack" autocomplete="off">
+          <label class="field">
+            <span>Admin Username</span>
+            <input id="loginUsername" name="username" type="text" placeholder="Enter admin username" required />
+          </label>
+
+          <label class="field">
+            <span>Password</span>
+            <input id="loginPassword" name="password" type="password" placeholder="Enter admin password" required />
+          </label>
+
+          <div id="loginError" class="alert alert-error hidden" role="alert"></div>
+
+          <button id="loginBtn" type="submit" class="btn btn-amber btn-full">Login as Admin</button>
+        </form>
+
+        <div class="info-note admin-note">
+          Public sign up is disabled for administrator accounts. Contact platform leadership for admin access.
+        </div>
+
+        <div class="portal-switch">
+          <span>Signing in as an employee?</span>
+          <a href="./employee.html" class="portal-link">← Employee Login / Sign Up</a>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script src="./js/api.js"></script>
   <script src="./js/auth.js"></script>

@@ -33,9 +33,7 @@ window.Api = {
 
   login(username, password, portal) {
     const payload = { username, password };
-    if (portal) {
-      payload.portal = portal;
-    }
+    if (portal) payload.portal = portal;
     return apiRequest("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -43,11 +41,11 @@ window.Api = {
     });
   },
 
-  signup(username, password) {
+  signup(username, password, department) {
     return apiRequest("/api/auth/signup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, department }),
     });
   },
 
@@ -59,9 +57,43 @@ window.Api = {
     return apiRequest("/api/documents", { method: "GET" });
   },
 
+  uploadDocuments(files, metadata) {
+    const formData = new FormData();
+    formData.append("department", metadata.department);
+    formData.append("sensitivity", metadata.sensitivity);
+    formData.append("allowed_roles", JSON.stringify(metadata.allowed_roles));
+    for (const file of files) {
+      formData.append("files", file);
+    }
+    return apiRequest("/api/documents", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  updateDocumentMetadata(documentId, metadata) {
+    return apiRequest(`/api/documents/${encodeURIComponent(documentId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(metadata),
+    });
+  },
+
   deleteDocument(documentId) {
     return apiRequest(`/api/documents/${encodeURIComponent(documentId)}`, {
       method: "DELETE",
+    });
+  },
+
+  listUsers() {
+    return apiRequest("/api/users", { method: "GET" });
+  },
+
+  updateUserDepartment(userId, department) {
+    return apiRequest(`/api/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ department }),
     });
   },
 

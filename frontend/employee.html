@@ -7,94 +7,123 @@
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body data-portal="employee">
-  <main class="login-wrapper">
-    <section class="login-card" aria-labelledby="portalTitle">
-      <div class="login-brand">
+  <div class="auth-page">
+    <aside class="auth-hero">
+      <div class="hero-brand">
         <div class="brand-mark" aria-hidden="true">EK</div>
-        <span class="portal-pill portal-pill-employee">Employee Portal</span>
-        <h1 id="portalTitle">Enterprise Knowledge Platform</h1>
-        <p id="portalSubtitle" class="muted">Sign in to ask questions grounded in company documents.</p>
+        <span>Enterprise Knowledge Platform</span>
       </div>
 
-      <!-- Toggle between Login and Sign Up -->
-      <div class="mode-toggle" role="tablist" aria-label="Employee authentication mode">
-        <button id="showLoginTab" type="button" class="toggle-btn active" role="tab" aria-selected="true">
-          Login
-        </button>
-        <button id="showSignupTab" type="button" class="toggle-btn" role="tab" aria-selected="false">
-          Sign Up
-        </button>
+      <div class="hero-copy">
+        <h2>Answers grounded strictly in your company knowledge.</h2>
+        <p>
+          Ask questions in plain English and get cited, department-authorized answers powered by Qdrant vector search and Gemini.
+        </p>
+        <ul class="hero-points">
+          <li><span class="hero-dot"></span>Department-level ACL isolation (HR, Sales, Legal, General)</li>
+          <li><span class="hero-dot"></span>Zero hallucinations — explicit citations on every answer</li>
+          <li><span class="hero-dot"></span>Independent, stateless questions with no hidden history</li>
+        </ul>
       </div>
 
-      <!-- Employee Login Form -->
-      <form id="loginForm" class="stack" autocomplete="off">
-        <label class="field">
-          <span>Username</span>
-          <input id="loginUsername" name="username" type="text" placeholder="Enter your username" required />
-        </label>
+      <div class="hero-footer">V2 · Role &amp; Department Access Control</div>
+    </aside>
 
-        <label class="field">
-          <span>Password</span>
-          <input id="loginPassword" name="password" type="password" placeholder="Enter your password" required />
-        </label>
+    <main class="auth-panel">
+      <section class="auth-card" aria-labelledby="portalTitle">
+        <div class="auth-header">
+          <span class="portal-pill portal-pill-employee">Employee Portal</span>
+          <h1 id="portalTitle">Welcome back</h1>
+          <p id="portalSubtitle">Sign in to ask grounded questions over your department documents.</p>
+        </div>
 
-        <div id="loginError" class="alert alert-error hidden" role="alert"></div>
+        <div class="mode-toggle" role="tablist" aria-label="Employee authentication mode">
+          <button id="showLoginTab" type="button" class="toggle-btn active" role="tab" aria-selected="true">
+            Login
+          </button>
+          <button id="showSignupTab" type="button" class="toggle-btn" role="tab" aria-selected="false">
+            Sign Up
+          </button>
+        </div>
 
-        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Login as Employee</button>
-      </form>
+        <form id="loginForm" class="stack" autocomplete="off">
+          <label class="field">
+            <span>Username</span>
+            <input id="loginUsername" name="username" type="text" placeholder="Enter your username" required />
+          </label>
 
-      <!-- Employee Sign Up Form -->
-      <form id="signupForm" class="stack hidden" autocomplete="off">
-        <label class="field">
-          <span>Username</span>
-          <input
-            id="signupUsername"
-            name="username"
-            type="text"
-            minlength="3"
-            maxlength="50"
-            placeholder="Choose a username (3-50 chars)"
-            required
-          />
-        </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="loginPassword" name="password" type="password" placeholder="Enter your password" required />
+          </label>
 
-        <label class="field">
-          <span>Password</span>
-          <input
-            id="signupPassword"
-            name="password"
-            type="password"
-            minlength="8"
-            maxlength="128"
-            placeholder="Minimum 8 characters"
-            required
-          />
-        </label>
+          <div id="loginError" class="alert alert-error hidden" role="alert"></div>
 
-        <label class="field">
-          <span>Confirm Password</span>
-          <input
-            id="signupConfirmPassword"
-            name="confirmPassword"
-            type="password"
-            minlength="8"
-            maxlength="128"
-            placeholder="Re-enter password"
-            required
-          />
-        </label>
+          <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Login as Employee</button>
+        </form>
 
-        <div id="signupError" class="alert alert-error hidden" role="alert"></div>
+        <form id="signupForm" class="stack hidden" autocomplete="off">
+          <label class="field">
+            <span>Username</span>
+            <input
+              id="signupUsername"
+              name="username"
+              type="text"
+              minlength="3"
+              maxlength="50"
+              placeholder="Choose a username (3-50 chars)"
+              required
+            />
+          </label>
 
-        <button id="signupBtn" type="submit" class="btn btn-primary btn-full">Create Employee Account</button>
-      </form>
+          <label class="field">
+            <span>Department</span>
+            <select id="signupDepartment" name="department" required>
+              <option value="general">General (Company-wide docs)</option>
+              <option value="hr">HR (Human Resources)</option>
+              <option value="sales">Sales</option>
+              <option value="legal">Legal &amp; Compliance</option>
+            </select>
+          </label>
 
-      <div class="portal-switch">
-        <span>Are you an administrator?</span>
-        <a href="./admin.html" class="portal-link">Switch to Admin Login →</a>
-      </div>
-    </section>
-  </main>
+          <label class="field">
+            <span>Password</span>
+            <input
+              id="signupPassword"
+              name="password"
+              type="password"
+              minlength="8"
+              maxlength="128"
+              placeholder="Minimum 8 characters"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Confirm Password</span>
+            <input
+              id="signupConfirmPassword"
+              name="confirmPassword"
+              type="password"
+              minlength="8"
+              maxlength="128"
+              placeholder="Re-enter password"
+              required
+            />
+          </label>
+
+          <div id="signupError" class="alert alert-error hidden" role="alert"></div>
+
+          <button id="signupBtn" type="submit" class="btn btn-primary btn-full">Create Employee Account</button>
+        </form>
+
+        <div class="portal-switch">
+          <span>Are you an administrator?</span>
+          <a href="./admin.html" class="portal-link">Admin Login →</a>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script src="./js/api.js"></script>
   <script src="./js/auth.js"></script>

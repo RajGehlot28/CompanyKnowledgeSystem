@@ -1,4 +1,4 @@
-"""Document ingestion pipeline: validate -> dedup -> extract -> chunk -> embed -> store."""
+"""Document ingestion pipeline with ACL metadata: validate -> dedup -> extract -> chunk -> embed -> store."""
 
 from datetime import datetime, timezone
 import uuid
@@ -11,7 +11,12 @@ from app.qdrant_store import DocumentMetadata, QdrantStore
 from app.schemas import DocumentInfo, UploadResponse, UploadResultItem
 from app.text_chunker import chunk_sections
 from app.text_extractor import extract_text
-from app.validation import resolve_allowed_roles, validate_upload
+from app.validation import (
+    resolve_allowed_roles,
+    validate_department,
+    validate_sensitivity,
+    validate_upload,
+)
 
 logger = get_logger(__name__)
 
@@ -22,9 +27,12 @@ def metadata_to_schema(meta: DocumentMetadata) -> DocumentInfo:
         filename=meta.filename,
         file_type=meta.file_type,
         upload_timestamp=meta.upload_timestamp,
-        allowed_roles=meta.allowed_roles,  # type: ignore[arg-type]
+        department=meta.department,  # type: ignore[arg-type]
+        sensitivity=meta.sensitivity,  # type: ignore[arg-type]
+        allowed_roles=meta.allowed_roles,
         access_level=meta.access_level,  # type: ignore[arg-type]
         chunk_count=meta.chunk_count,
+        content_hash=meta.content_hash,
     )
 
 
@@ -46,15 +54,23 @@ class IngestionService:
         raw_filename: str | None,
         data: bytes,
         access_level: str = "all",
+        department: str = "general",
+        sensitivity: str = "internal",
+        allowed_roles: str | list[str] | None = None,
     ) -> DocumentInfo:
-        """Ingest one uploaded file and return stored document metadata."""
-        # step-1: validate filename, extension, size, signature, and access level
+        """Ingest one uploaded file with ACL metadata and return stored info."""
+        # step-1: validate filename, extension, size, signature, and ACL metadata
         safe_name, extension, content_hash = validate_upload(
             raw_filename=raw_filename,
             data=data,
             max_bytes=self.settings.max_file_size_bytes,
         )
-        normalized_level, allowed_roles = resolve_allowed_roles(access_level)
+        clean_department = validate_department(department)
+        clean_sensitivity = validate_sensitivity(sensitivity)
+        normalized_level, normalized_roles = resolve_allowed_roles(
+            access_level=access_level,
+            raw_allowed_roles=allowed_roles,
+        )
 
         # step-2: reject accidental duplicate uploads using SHA-256 content hash
         existing_name = await self.vector_store.find_by_content_hash(content_hash)
@@ -79,14 +95,16 @@ class IngestionService:
         texts = [chunk.text for chunk in chunks]
         embeddings = self.embedding_provider.embed_texts(texts)
 
-        # step-6: store chunk vectors and metadata in Qdrant
+        # step-6: store chunk vectors and ACL metadata in Qdrant
         metadata = DocumentMetadata(
             document_id=str(uuid.uuid4()),
             filename=safe_name,
             file_type=extension.lstrip("."),
             upload_timestamp=datetime.now(timezone.utc).isoformat(),
             content_hash=content_hash,
-            allowed_roles=allowed_roles,
+            department=clean_department,
+            sensitivity=clean_sensitivity,
+            allowed_roles=normalized_roles,
             access_level=normalized_level,
             chunk_count=len(chunks),
         )
@@ -97,6 +115,9 @@ class IngestionService:
         self,
         files: list[tuple[str | None, bytes]],
         access_level: str = "all",
+        department: str = "general",
+        sensitivity: str = "internal",
+        allowed_roles: str | list[str] | None = None,
     ) -> UploadResponse:
         """Process multiple uploaded files independently and summarize outcomes."""
         results: list[UploadResultItem] = []
@@ -107,7 +128,14 @@ class IngestionService:
         for raw_filename, data in files:
             display_name = (raw_filename or "unnamed").replace("\n", " ").replace("\r", " ")[:150]
             try:
-                doc_info = await self.ingest_file(raw_filename, data, access_level=access_level)
+                doc_info = await self.ingest_file(
+                    raw_filename,
+                    data,
+                    access_level=access_level,
+                    department=department,
+                    sensitivity=sensitivity,
+                    allowed_roles=allowed_roles,
+                )
                 uploaded_count += 1
                 results.append(
                     UploadResultItem(

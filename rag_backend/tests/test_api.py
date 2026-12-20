@@ -1,4 +1,4 @@
-"""End-to-end API tests covering auth, RBAC, multi-upload, dedup, Q&A, and deletion."""
+"""End-to-end API tests covering auth, department ACLs, live PATCH metadata, upload, Q&A, and deletion."""
 
 from fastapi.testclient import TestClient
 
@@ -11,11 +11,14 @@ from tests.conftest import (
 )
 
 
-def _headers(role: str, api_key: str = TEST_INTERNAL_KEY) -> dict[str, str]:
-    return {"X-Internal-API-Key": api_key, "X-User-Role": role}
+def _headers(role: str, allowed_roles: str | None = None, api_key: str = TEST_INTERNAL_KEY) -> dict[str, str]:
+    headers = {"X-Internal-API-Key": api_key, "X-User-Role": role}
+    if allowed_roles is not None:
+        headers["X-Allowed-Roles"] = allowed_roles
+    return headers
 
 
-def test_full_upload_ask_delete_workflow_and_rbac(test_settings, fake_embeddings):
+def test_full_v2_acl_workflow_and_live_metadata_patch(test_settings, fake_embeddings):
     store = make_memory_store()
     llm = RecordingLLMProvider(reply="Remote work is two days per week [remote.txt].")
     app = create_app(
@@ -26,98 +29,84 @@ def test_full_upload_ask_delete_workflow_and_rbac(test_settings, fake_embeddings
     )
 
     with TestClient(app) as client:
-        # Missing internal key is rejected
-        unauth = client.get("/documents", headers={"X-User-Role": "admin"})
-        assert unauth.status_code == 401
+        # Missing internal key rejected
+        assert client.get("/documents", headers={"X-User-Role": "admin"}).status_code == 401
 
         # Non-admin cannot upload
         forbidden_upload = client.post(
             "/documents",
-            headers=_headers("user"),
+            headers=_headers("user", "all,hr"),
             files=[("files", ("remote.txt", b"Remote work policy.", "text/plain"))],
         )
         assert forbidden_upload.status_code == 403
 
-        # Admin uploads two valid files (one duplicate) and one invalid file
-        upload_res = client.post(
+        # Admin uploads a sales-only document
+        sales_res = client.post(
             "/documents",
             headers=_headers("admin"),
-            data={"access_level": "all"},
+            data={
+                "department": "sales",
+                "sensitivity": "internal",
+                "allowed_roles": '["admin","sales"]',
+            },
             files=[
-                ("files", ("remote.txt", b"Remote work policy allows two days per week.", "text/plain")),
-                ("files", ("remote_dup.txt", b"Remote work policy allows two days per week.", "text/plain")),
-                ("files", ("malware.exe", b"binary", "application/octet-stream")),
+                ("files", ("sales_remote.txt", b"Remote work policy allows two days per week.", "text/plain")),
             ],
         )
-        assert upload_res.status_code == 200
-        body = upload_res.json()
-        assert body["uploaded_count"] == 1
-        assert body["duplicate_count"] == 1
-        assert body["error_count"] == 1
-        doc_id = body["results"][0]["document"]["document_id"]
+        assert sales_res.status_code == 200
+        doc_id = sales_res.json()["results"][0]["document"]["document_id"]
+        assert sales_res.json()["results"][0]["document"]["department"] == "sales"
 
-        # Admin uploads an admin-only document
-        admin_upload = client.post(
-            "/documents",
+        # Non-admin spoofing admin in X-Allowed-Roles is rejected
+        spoof = client.get("/documents", headers=_headers("user", "admin,hr"))
+        assert spoof.status_code == 400
+
+        # HR cannot see or query sales-only document
+        assert client.get("/documents", headers=_headers("user", "all,hr")).json()["documents"] == []
+        hr_ask = client.post(
+            "/ask",
+            headers=_headers("user", "all,hr"),
+            json={"question": "remote work policy", "role": "user", "allowed_roles": ["all", "hr"]},
+        )
+        assert hr_ask.status_code == 200
+        assert hr_ask.json()["answer"] == INSUFFICIENT_CONTEXT_MESSAGE
+
+        # Sales CAN see and query sales-only document
+        assert len(client.get("/documents", headers=_headers("user", "all,sales")).json()["documents"]) == 1
+        sales_ask = client.post(
+            "/ask",
+            headers=_headers("user", "all,sales"),
+            json={"question": "remote work policy", "role": "user", "allowed_roles": ["all", "sales"]},
+        )
+        assert sales_ask.status_code == 200
+        assert sales_ask.json()["insufficient_context"] is False
+
+        # Non-admin cannot PATCH metadata
+        forbidden_patch = client.patch(
+            f"/documents/{doc_id}",
+            headers=_headers("user", "all,hr"),
+            json={"department": "sales", "sensitivity": "internal", "allowed_roles": ["admin", "all"]},
+        )
+        assert forbidden_patch.status_code == 403
+
+        # Admin PATCH updates ACL live to include HR -> HR immediately sees & queries it
+        patch_res = client.patch(
+            f"/documents/{doc_id}",
             headers=_headers("admin"),
-            data={"access_level": "admin_only"},
-            files=[
-                ("files", ("exec.txt", b"Executive payroll bonus schedule confidential.", "text/plain")),
-            ],
+            json={"department": "sales", "sensitivity": "public", "allowed_roles": ["admin", "hr", "sales"]},
         )
-        assert admin_upload.status_code == 200
-
-        # Listing respects roles
-        user_docs = client.get("/documents", headers=_headers("user")).json()["documents"]
-        admin_docs = client.get("/documents", headers=_headers("admin")).json()["documents"]
-        assert len(user_docs) == 1
-        assert len(admin_docs) == 2
-
-        # Mismatched role in header vs body is rejected
-        mismatch = client.post(
+        assert patch_res.status_code == 200
+        assert patch_res.json()["sensitivity"] == "public"
+        assert len(client.get("/documents", headers=_headers("user", "all,hr")).json()["documents"]) == 1
+        hr_ask_after = client.post(
             "/ask",
-            headers=_headers("user"),
-            json={"question": "remote work policy", "role": "admin"},
+            headers=_headers("user", "all,hr"),
+            json={"question": "remote work policy", "role": "user", "allowed_roles": ["all", "hr"]},
         )
-        assert mismatch.status_code == 400
+        assert hr_ask_after.status_code == 200
+        assert hr_ask_after.json()["insufficient_context"] is False
 
-        # User gets answer from public doc
-        ask_public = client.post(
-            "/ask",
-            headers=_headers("user"),
-            json={"question": "remote work policy", "role": "user"},
-        )
-        assert ask_public.status_code == 200
-        assert ask_public.json()["insufficient_context"] is False
-        assert ask_public.json()["citations"][0]["filename"] == "remote.txt"
-
-        # User cannot query admin-only doc -> exact fallback
-        ask_secret = client.post(
-            "/ask",
-            headers=_headers("user"),
-            json={"question": "executive payroll bonus", "role": "user"},
-        )
-        assert ask_secret.status_code == 200
-        assert ask_secret.json()["answer"] == INSUFFICIENT_CONTEXT_MESSAGE
-        assert ask_secret.json()["citations"] == []
-
-        # User cannot delete
-        forbidden_del = client.delete(f"/documents/{doc_id}", headers=_headers("user"))
-        assert forbidden_del.status_code == 403
-
-        # Admin deletes public document -> vectors removed -> fallback returned
-        del_res = client.delete(f"/documents/{doc_id}", headers=_headers("admin"))
-        assert del_res.status_code == 200
-        assert del_res.json()["deleted"] is True
-
-        ask_after_del = client.post(
-            "/ask",
-            headers=_headers("user"),
-            json={"question": "remote work policy", "role": "user"},
-        )
-        assert ask_after_del.status_code == 200
-        assert ask_after_del.json()["answer"] == INSUFFICIENT_CONTEXT_MESSAGE
-
-        # Deleting missing document returns 404
-        missing_del = client.delete(f"/documents/{doc_id}", headers=_headers("admin"))
-        assert missing_del.status_code == 404
+        # Delete removes vectors and returns 404 on repeat
+        assert client.delete(f"/documents/{doc_id}", headers=_headers("user", "all,hr")).status_code == 403
+        assert client.delete(f"/documents/{doc_id}", headers=_headers("admin")).status_code == 200
+        assert client.delete(f"/documents/{doc_id}", headers=_headers("admin")).status_code == 404

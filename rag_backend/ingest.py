@@ -1,4 +1,4 @@
-"""Standalone CLI script to ingest company documents into Qdrant (once only).
+"""Standalone CLI script to ingest company documents into Qdrant with ACL metadata.
 
 Usage:
     cd rag_backend
@@ -6,15 +6,18 @@ Usage:
     python ingest.py --dir ./company_docs
     python ingest.py --dry-run
 
-Folder access rules:
-    company_docs/all/...         -> access_level = "all" (admin & user)
-    company_docs/admin_only/...  -> access_level = "admin_only" (admin only)
-    company_docs/<other>/...     -> access_level = "all" (or override via --access-level)
+Metadata resolution order:
+    1. Entry matching filename or relative path in company_docs/acl_manifest.json
+    2. Folder path defaults:
+       - admin_only/...         -> department=executive, sensitivity=confidential, allowed_roles=["admin"]
+       - all/<dept>/...         -> department=<dept>, sensitivity=internal, allowed_roles=["admin", <dept>]
+       - all/...                -> department=general, sensitivity=internal, allowed_roles=["admin", "all"]
 """
 
 import argparse
 import asyncio
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import sys
 
@@ -28,6 +31,7 @@ from app.qdrant_store import QdrantStore
 logger = get_logger("ingest")
 
 DEFAULT_DOCS_DIR = Path(__file__).resolve().parent / "company_docs"
+_KNOWN_DEPARTMENTS = {"hr", "sales", "legal"}
 
 
 @dataclass
@@ -38,16 +42,51 @@ class IngestSummary:
     failed: int = 0
 
 
-def _infer_access_level(file_path: Path, root_dir: Path, default_level: str) -> str:
-    """Infer access level from top-level folder under root_dir."""
-    relative_parts = file_path.relative_to(root_dir).parts
-    if len(relative_parts) >= 2:
-        top_folder = relative_parts[0].lower()
-        if top_folder == "admin_only":
-            return "admin_only"
-        if top_folder == "all":
-            return "all"
-    return default_level
+def _load_manifest(root_dir: Path) -> dict[str, dict]:
+    manifest_path = root_dir / "acl_manifest.json"
+    if not manifest_path.exists():
+        return {}
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception as exc:
+        logger.warning("Ignoring invalid acl_manifest.json: %s", exc)
+        return {}
+
+
+def _infer_metadata(
+    file_path: Path,
+    root_dir: Path,
+    manifest: dict[str, dict],
+    default_access_level: str,
+) -> tuple[str, str, str, list[str] | None]:
+    """Return (access_level, department, sensitivity, allowed_roles)."""
+    rel_posix = file_path.relative_to(root_dir).as_posix()
+    entry = manifest.get(rel_posix) or manifest.get(file_path.name)
+    if isinstance(entry, dict):
+        roles = entry.get("allowed_roles")
+        dept = str(entry.get("department", "general"))
+        sens = str(entry.get("sensitivity", "internal"))
+        level = "admin_only" if roles == ["admin"] else "all"
+        return level, dept, sens, roles
+
+    parts = [part.lower() for part in file_path.relative_to(root_dir).parts]
+    if len(parts) >= 2 and parts[0] == "admin_only":
+        dept = "legal" if any("legal" in p for p in parts[1:-1]) else (
+            "hr" if "hr" in parts[1:-1] else "executive"
+        )
+        return "admin_only", dept, "confidential", ["admin"]
+
+    if len(parts) >= 2 and parts[0] == "all":
+        for folder in parts[1:-1]:
+            if folder in _KNOWN_DEPARTMENTS:
+                return "all", folder, "internal", ["admin", folder]
+            if "legal" in folder:
+                return "all", "legal", "internal", ["admin", "legal"]
+        return "all", "general", "internal", ["admin", "all"]
+
+    fallback_roles = ["admin"] if default_access_level == "admin_only" else ["admin", "all"]
+    return default_access_level, "general", "internal", fallback_roles
 
 
 def discover_files(root_dir: Path) -> tuple[list[Path], int]:
@@ -59,8 +98,10 @@ def discover_files(root_dir: Path) -> tuple[list[Path], int]:
     for entry in sorted(root_dir.rglob("*")):
         if entry.is_dir():
             continue
-        # Ignore hidden helper files (.gitkeep, .DS_Store) and docs README.md
-        if entry.name.startswith(".") or entry.name.lower() == "readme.md":
+        if (
+            entry.name.startswith(".")
+            or entry.name.lower() in {"readme.md", "acl_manifest.json"}
+        ):
             continue
         if entry.is_symlink():
             logger.warning("Skipping symlink for safety: %s", entry.name)
@@ -98,6 +139,7 @@ async def ingest_directory(
         raise FileNotFoundError(f"Documents directory not found: {root_dir}")
 
     files, unsupported_count = discover_files(root_dir)
+    manifest = _load_manifest(root_dir)
     summary = IngestSummary(skipped_unsupported=unsupported_count)
 
     if not files:
@@ -115,13 +157,17 @@ async def ingest_directory(
 
     for file_path in files:
         rel_path = file_path.relative_to(resolved_root)
-        access_level = _infer_access_level(file_path, resolved_root, default_access_level)
+        access_level, department, sensitivity, allowed_roles = _infer_metadata(
+            file_path, resolved_root, manifest, default_access_level
+        )
 
         if dry_run:
-            print(f"[DRY-RUN] Would ingest: {rel_path} (access={access_level})")
+            print(
+                f"[DRY-RUN] Would ingest: {rel_path} "
+                f"(dept={department}, sensitivity={sensitivity}, allowed={allowed_roles})"
+            )
             continue
 
-        # step-1: read file safely respecting max_file_size_bytes + 1
         try:
             with file_path.open("rb") as fh:
                 data = fh.read(settings.max_file_size_bytes + 1)
@@ -130,17 +176,19 @@ async def ingest_directory(
             print(f"[ERROR] {rel_path}: could not read file ({exc.strerror or 'I/O error'})")
             continue
 
-        # step-2: run full ingestion (duplicate SHA-256 check ensures once-only storage)
         try:
             doc = await ingestion.ingest_file(
                 raw_filename=file_path.name,
                 data=data,
                 access_level=access_level,
+                department=department,
+                sensitivity=sensitivity,
+                allowed_roles=allowed_roles,
             )
             summary.uploaded += 1
             print(
                 f"[UPLOADED] {rel_path} -> id={doc.document_id} "
-                f"chunks={doc.chunk_count} access={doc.access_level}"
+                f"chunks={doc.chunk_count} dept={doc.department} allowed={doc.allowed_roles}"
             )
         except DuplicateDocumentError:
             summary.skipped_duplicate += 1
@@ -185,7 +233,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Ingest company documents (.pdf, .docx, .txt) into Qdrant once only."
+        description="Ingest company documents (.pdf, .docx, .txt) into Qdrant with ACL metadata."
     )
     parser.add_argument(
         "--dir",
@@ -196,12 +244,12 @@ def main() -> None:
         "--access-level",
         choices=["all", "admin_only"],
         default="all",
-        help="Default access level for files not inside all/ or admin_only/ (default: all)",
+        help="Fallback access level when no manifest entry or subfolder matches.",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="List files that would be ingested without writing to Qdrant.",
+        help="List files and inferred ACL metadata without writing to Qdrant.",
     )
     args = parser.parse_args()
     sys.exit(asyncio.run(_run_cli(args)))

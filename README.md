@@ -1,11 +1,25 @@
-# Enterprise Knowledge Intelligence Platform (V1)
+# Enterprise Knowledge Intelligence Platform (V2)
 
-A clean, modular document-based RAG application built with:
+A clean, modular document-based RAG application with role- & department-level ACLs (`admin`, `general`, `hr`, `sales`, `legal`):
 
-- **Frontend:** Vanilla HTML, CSS, and JavaScript (no framework/build step)
-- **Node.js Backend (`node_backend/`):** Express gateway handling login, logout, PostgreSQL user/session DB (Render Cloud Postgres compatible), authoritative role lookup by `user_id`, and static frontend hosting
-- **Python RAG Backend (`rag_backend/`):** FastAPI service handling document validation, text extraction (`PyMuPDF`, `python-docx`, UTF-8 TXT), chunking, configurable embeddings, Qdrant vector storage, role-filtered vector similarity search, and document-grounded LLM generation (defaults to Gemini `gemini-3.5-flash-lite`)
-- **Vector Database:** Qdrant (supports Docker/server URL or zero-setup local disk storage)
+- **Frontend (`frontend/`):** Polished vanilla HTML, CSS, and JavaScript (no framework/build step), served from the Node backend.
+  - **Employee Portal (`/employee.html`):** Login & Sign Up toggle (employees pick their department at signup: `general`, `hr`, `sales`, or `legal`).
+  - **Admin Portal (`/admin.html`):** Login only (no public sign up).
+  - **Employee Dashboard (`/index.html`):** Read-only authorized document inventory (searchable) + stateless cited Q&A.
+  - **Admin Dashboard (`/admin-dashboard.html`):** Sidebar console with KPI summary cards, multi-file upload with ACL metadata (`department`, `sensitivity`, `allowed_roles`), live **Edit ACL** modal (syncs PostgreSQL + Qdrant without re-embedding), delete, **Users & Departments** reassignment, and full Q&A access.
+- **Node.js Backend (`node_backend/`):** Express gateway managing PostgreSQL `users`, `sessions`, and `documents` ACL metadata (Render Cloud Postgres SSL-ready), authoritative role/department lookup by `user_id` on every request, and `sync-docs` helper.
+- **Python RAG Backend (`rag_backend/`):** Stateless FastAPI service handling document validation, in-memory extraction (`PyMuPDF`, `python-docx`, UTF-8 TXT), chunking, configurable embeddings (`all-MiniLM-L6-v2` default or OpenAI), Qdrant vector storage with `allowed_roles` pre-filtering (`MatchAny`), live `PATCH /documents/{id}` metadata updates (`set_payload`), and Gemini (`gemini-3.5-flash-lite`) answer generation.
+
+### Syncing Local Folder-Ingested Docs into PostgreSQL
+
+When ingesting via `python ingest.py` (supports optional `company_docs/acl_manifest.json` for per-file `department`, `sensitivity`, `allowed_roles`):
+
+```powershell
+# 1. Start Python RAG backend (port 8000)
+# 2. Mirror Qdrant document metadata into PostgreSQL:
+cd node_backend
+npm run sync-docs
+```
 
 > **Core Principle:** Document-grounded answers only. Every question is processed independently with no conversation history or memory. If the uploaded documents authorized for the user's role do not contain sufficient evidence, the system responds:
 >

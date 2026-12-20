@@ -1,21 +1,21 @@
 "use strict";
 
-// Workspace elements
 const appView = document.getElementById("appView");
-const logoutBtn = document.getElementById("logoutBtn");
+const userAvatar = document.getElementById("userAvatar");
 const currentUserName = document.getElementById("currentUserName");
 const currentUserRole = document.getElementById("currentUserRole");
+const currentUserDept = document.getElementById("currentUserDept");
+const logoutBtn = document.getElementById("logoutBtn");
 
-// Document inventory elements
+const docsSubtitle = document.getElementById("docsSubtitle");
+const docSearchInput = document.getElementById("docSearchInput");
 const refreshDocsBtn = document.getElementById("refreshDocsBtn");
 const docsError = document.getElementById("docsError");
 const docsLoading = document.getElementById("docsLoading");
 const docsEmpty = document.getElementById("docsEmpty");
 const docsTableWrapper = document.getElementById("docsTableWrapper");
 const docsTableBody = document.getElementById("docsTableBody");
-const actionsHeader = document.getElementById("actionsHeader");
 
-// Q&A elements
 const askForm = document.getElementById("askForm");
 const questionInput = document.getElementById("questionInput");
 const charCount = document.getElementById("charCount");
@@ -28,7 +28,7 @@ const answerText = document.getElementById("answerText");
 const citationsSection = document.getElementById("citationsSection");
 const citationsList = document.getElementById("citationsList");
 
-let currentUser = null;
+let allDocuments = [];
 
 function setHidden(el, hidden) {
   el.classList.toggle("hidden", hidden);
@@ -44,6 +44,18 @@ function clearError(el) {
   setHidden(el, true);
 }
 
+function makeBadge(text, className) {
+  const span = document.createElement("span");
+  span.className = `badge ${className}`;
+  span.textContent = text;
+  return span;
+}
+
+function initialsFor(name) {
+  const clean = String(name || "U").trim();
+  return clean.slice(0, 2).toUpperCase();
+}
+
 function resetAnswerView() {
   askedQuestionText.textContent = "";
   answerText.textContent = "";
@@ -54,79 +66,49 @@ function resetAnswerView() {
   clearError(askError);
 }
 
-function redirectToPortal(role) {
-  const target = role === "admin" ? "./admin.html" : "./employee.html";
-  window.location.replace(target);
-}
+function renderDocuments() {
+  const query = docSearchInput.value.trim().toLowerCase();
+  const filtered = allDocuments.filter((doc) => {
+    if (!query) return true;
+    return (
+      String(doc.filename || "").toLowerCase().includes(query) ||
+      String(doc.department || "").toLowerCase().includes(query) ||
+      String(doc.sensitivity || "").toLowerCase().includes(query)
+    );
+  });
 
-function showWorkspace(user) {
-  currentUser = user;
-  currentUserName.textContent = user.username;
-  currentUserRole.textContent = user.role.toUpperCase();
-  currentUserRole.classList.toggle("role-admin", user.role === "admin");
-
-  const isAdmin = user.role === "admin";
-  setHidden(actionsHeader, !isAdmin);
-
-  setHidden(appView, false);
-  loadDocuments();
-}
-
-function formatTimestamp(isoString) {
-  if (!isoString) return "-";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return isoString;
-  return date.toLocaleString();
-}
-
-function renderDocuments(documents) {
   docsTableBody.replaceChildren();
-  if (!documents || documents.length === 0) {
+  if (filtered.length === 0) {
     setHidden(docsTableWrapper, true);
     setHidden(docsEmpty, false);
     return;
   }
 
-  const isAdmin = currentUser && currentUser.role === "admin";
-
-  for (const doc of documents) {
+  for (const doc of filtered) {
     const tr = document.createElement("tr");
 
-    const nameCell = document.createElement("td");
-    nameCell.className = "filename-cell";
-    nameCell.textContent = doc.filename;
-    tr.appendChild(nameCell);
+    const nameTd = document.createElement("td");
+    nameTd.className = "filename-cell";
+    nameTd.textContent = doc.filename;
+    tr.appendChild(nameTd);
 
-    const typeCell = document.createElement("td");
-    typeCell.textContent = (doc.file_type || "").toUpperCase();
-    tr.appendChild(typeCell);
+    const deptTd = document.createElement("td");
+    const dept = String(doc.department || "general").toLowerCase();
+    deptTd.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
+    tr.appendChild(deptTd);
 
-    const accessCell = document.createElement("td");
-    const badge = document.createElement("span");
-    badge.className = `access-pill access-${doc.access_level === "admin_only" ? "admin_only" : "all"}`;
-    badge.textContent = doc.access_level === "admin_only" ? "Admin Only" : "All Users";
-    accessCell.appendChild(badge);
-    tr.appendChild(accessCell);
+    const sensTd = document.createElement("td");
+    const sens = String(doc.sensitivity || "internal").toLowerCase();
+    sensTd.appendChild(makeBadge(sens.toUpperCase(), `badge-sens-${sens}`));
+    tr.appendChild(sensTd);
 
-    const chunksCell = document.createElement("td");
-    chunksCell.textContent = String(doc.chunk_count ?? 0);
-    tr.appendChild(chunksCell);
+    const typeTd = document.createElement("td");
+    typeTd.textContent = String(doc.file_type || "").toUpperCase();
+    tr.appendChild(typeTd);
 
-    const dateCell = document.createElement("td");
-    dateCell.textContent = formatTimestamp(doc.upload_timestamp);
-    tr.appendChild(dateCell);
-
-    if (isAdmin) {
-      const actionCell = document.createElement("td");
-      actionCell.className = "col-actions";
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn btn-danger btn-sm";
-      delBtn.textContent = "Delete";
-      delBtn.addEventListener("click", () => handleDeleteDocument(doc.document_id, doc.filename, delBtn));
-      actionCell.appendChild(delBtn);
-      tr.appendChild(actionCell);
-    }
+    const chunksTd = document.createElement("td");
+    chunksTd.textContent = String(doc.chunk_count ?? 0);
+    tr.appendChild(chunksTd);
 
     docsTableBody.appendChild(tr);
   }
@@ -143,35 +125,16 @@ async function loadDocuments() {
 
   try {
     const data = await window.Api.listDocuments();
-    renderDocuments(data.documents || []);
+    allDocuments = Array.isArray(data.documents) ? data.documents : [];
+    renderDocuments();
   } catch (err) {
     if (err.status === 401) {
-      redirectToPortal(currentUser && currentUser.role);
+      window.location.replace("./employee.html");
       return;
     }
-    showError(docsError, err.message || "Failed to load documents.");
+    showError(docsError, err.message || "Failed to load authorized documents.");
   } finally {
     setHidden(docsLoading, true);
-  }
-}
-
-async function handleDeleteDocument(documentId, filename, buttonEl) {
-  const confirmed = window.confirm(`Delete "${filename}" and all of its vector embeddings?`);
-  if (!confirmed) return;
-
-  clearError(docsError);
-  buttonEl.disabled = true;
-
-  try {
-    await window.Api.deleteDocument(documentId);
-    await loadDocuments();
-  } catch (err) {
-    if (err.status === 401) {
-      redirectToPortal(currentUser && currentUser.role);
-      return;
-    }
-    showError(docsError, err.message || "Failed to delete document.");
-    buttonEl.disabled = false;
   }
 }
 
@@ -191,10 +154,19 @@ function renderAnswer(question, data) {
       const head = document.createElement("div");
       head.className = "citation-head";
 
+      const titleGroup = document.createElement("div");
+      titleGroup.className = "citation-title-group";
+
       const name = document.createElement("span");
       name.className = "citation-name";
       name.textContent = cite.filename || "unknown";
-      head.appendChild(name);
+      titleGroup.appendChild(name);
+
+      if (cite.department) {
+        const dept = String(cite.department).toLowerCase();
+        titleGroup.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
+      }
+      head.appendChild(titleGroup);
 
       const meta = document.createElement("span");
       meta.className = "citation-meta";
@@ -222,19 +194,21 @@ function renderAnswer(question, data) {
   setHidden(answerCard, false);
 }
 
-// Event listeners
 logoutBtn.addEventListener("click", async () => {
-  const role = currentUser && currentUser.role;
   logoutBtn.disabled = true;
   try {
     await window.Api.logout();
   } finally {
-    redirectToPortal(role);
+    window.location.replace("./employee.html");
   }
 });
 
 refreshDocsBtn.addEventListener("click", () => {
   loadDocuments();
+});
+
+docSearchInput.addEventListener("input", () => {
+  renderDocuments();
 });
 
 questionInput.addEventListener("input", () => {
@@ -249,7 +223,6 @@ askForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  // Clear previous result so every question is visibly independent and stateless
   resetAnswerView();
   askBtn.disabled = true;
   setHidden(askLoading, false);
@@ -259,7 +232,7 @@ askForm.addEventListener("submit", async (event) => {
     renderAnswer(question, data);
   } catch (err) {
     if (err.status === 401) {
-      redirectToPortal(currentUser && currentUser.role);
+      window.location.replace("./employee.html");
       return;
     }
     showError(askError, err.message || "Failed to generate an answer.");
@@ -269,13 +242,27 @@ askForm.addEventListener("submit", async (event) => {
   }
 });
 
-// Initialize session on page load
 async function bootstrap() {
   try {
     const data = await window.Api.getCurrentUser();
-    showWorkspace(data.user);
+    const user = data.user;
+    if (user.role === "admin") {
+      window.location.replace("./admin-dashboard.html");
+      return;
+    }
+
+    const dept = String(user.department || "general").toLowerCase();
+    userAvatar.textContent = initialsFor(user.username);
+    currentUserName.textContent = user.username;
+    currentUserRole.textContent = "EMPLOYEE";
+    currentUserDept.textContent = dept.toUpperCase();
+    currentUserDept.className = `badge badge-dept-${dept}`;
+    docsSubtitle.textContent = `Showing company-wide documents and ${dept.toUpperCase()} department records.`;
+
+    setHidden(appView, false);
+    await loadDocuments();
   } catch {
-    redirectToPortal("user");
+    window.location.replace("./employee.html");
   }
 }
 

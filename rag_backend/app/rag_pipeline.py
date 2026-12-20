@@ -41,6 +41,7 @@ def build_citations(hits: list[SearchHit]) -> list[Citation]:
             grouped[hit.document_id] = {
                 "document_id": hit.document_id,
                 "filename": hit.filename,
+                "department": hit.department,
                 "pages": {hit.page} if hit.page is not None else set(),
                 "score": hit.score,
                 "excerpt": excerpt,
@@ -55,6 +56,7 @@ def build_citations(hits: list[SearchHit]) -> list[Citation]:
         Citation(
             document_id=data["document_id"],
             filename=data["filename"],
+            department=data["department"],
             pages=sorted(data["pages"]),
             score=round(data["score"], 4),
             excerpt=data["excerpt"],
@@ -77,12 +79,21 @@ class RAGPipeline:
         self.retriever = retriever
         self.llm_provider = llm_provider
 
-    async def ask(self, question: str, role: UserRole) -> AskResponse:
+    async def ask(
+        self,
+        question: str,
+        role: UserRole,
+        match_roles: list[str] | None = None,
+    ) -> AskResponse:
         """Process a single independent question strictly using authorized documents."""
         cleaned_question = question.strip()
 
-        # step-1: retrieve top-K chunks accessible to the caller's verified role
-        hits = await self.retriever.retrieve(cleaned_question, role=role)
+        # step-1: retrieve top-K chunks accessible to the caller's verified ACL tags
+        hits = await self.retriever.retrieve(
+            cleaned_question,
+            role=role,
+            match_roles=match_roles,
+        )
         if not hits:
             return AskResponse(
                 answer=INSUFFICIENT_CONTEXT_MESSAGE,

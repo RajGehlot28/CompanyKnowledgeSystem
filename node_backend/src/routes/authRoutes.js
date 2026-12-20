@@ -37,13 +37,13 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
   router.post("/signup", signupLimiter, async (req, res, next) => {
     try {
-      const { username, password } = req.body || {};
+      const { username, password, department } = req.body || {};
       if (typeof username !== "string" || typeof password !== "string") {
         return res.status(400).json({ error: "Username and password are required." });
       }
 
-      // Role/portal fields in the body are intentionally ignored — signup is employee-only
-      const result = await authService.signupEmployee(username, password);
+      // Role field in the body is intentionally ignored — signup is employee-only
+      const result = await authService.signupEmployee(username, password, department);
       res.cookie(config.sessionCookieName, result.token, cookieOptions());
       return res.status(201).json({ user: result.user });
     } catch (err) {

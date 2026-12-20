@@ -17,13 +17,16 @@ class RagClient {
     this.fetchImpl = fetchImpl;
   }
 
-  _headers(role, extra = {}) {
+  _headers(role, allowedRoles = null, extra = {}) {
     const headers = {
       "X-Internal-API-Key": this.internalApiKey,
       ...extra,
     };
     if (role) {
       headers["X-User-Role"] = role;
+    }
+    if (Array.isArray(allowedRoles) && allowedRoles.length > 0) {
+      headers["X-Allowed-Roles"] = allowedRoles.join(",");
     }
     return headers;
   }
@@ -63,24 +66,35 @@ class RagClient {
     }
   }
 
-  async askQuestion(question, role) {
+  async askQuestion(question, role, allowedRoles = null) {
+    const payload = { question, role };
+    if (Array.isArray(allowedRoles) && allowedRoles.length > 0) {
+      payload.allowed_roles = allowedRoles;
+    }
     return this._request("/ask", {
       method: "POST",
-      headers: this._headers(role, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ question, role }),
+      headers: this._headers(role, allowedRoles, { "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
     });
   }
 
-  async listDocuments(role) {
+  async listDocuments(role, allowedRoles = null) {
     return this._request("/documents", {
       method: "GET",
-      headers: this._headers(role),
+      headers: this._headers(role, allowedRoles),
     });
   }
 
-  async uploadDocuments(files, accessLevel, role) {
+  async uploadDocuments(files, metadata, role) {
     const formData = new FormData();
-    formData.append("access_level", accessLevel);
+    const department = metadata.department || "general";
+    const sensitivity = metadata.sensitivity || "internal";
+    const allowedRoles = Array.isArray(metadata.allowedRoles) ? metadata.allowedRoles : ["admin"];
+
+    formData.append("department", department);
+    formData.append("sensitivity", sensitivity);
+    formData.append("allowed_roles", JSON.stringify(allowedRoles));
+    formData.append("access_level", allowedRoles.includes("all") ? "all" : "admin_only");
 
     for (const file of files) {
       const safeOriginal = path.basename(file.originalname || "document");
@@ -94,6 +108,18 @@ class RagClient {
       method: "POST",
       headers: this._headers(role),
       body: formData,
+    });
+  }
+
+  async updateDocumentMetadata(documentId, metadata, role) {
+    return this._request(`/documents/${encodeURIComponent(documentId)}`, {
+      method: "PATCH",
+      headers: this._headers(role, null, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        department: metadata.department,
+        sensitivity: metadata.sensitivity,
+        allowed_roles: metadata.allowedRoles,
+      }),
     });
   }
 

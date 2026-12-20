@@ -20,15 +20,19 @@ function createQueryRouter({ authService, ragClient, requireAuth }) {
         return res.status(400).json({ error: "Question exceeds the 2000 character limit." });
       }
 
-      // step-1: fetch authoritative user role from PostgreSQL using authenticated user_id
-      // (client-supplied role or user_id fields are intentionally ignored)
-      const role = await authService.getAuthoritativeRole(req.user.id);
-      if (!role) {
+      // step-1: fetch authoritative role, department, and ACL tags from PostgreSQL
+      // (client-supplied role, department, allowed_roles, and user_id are ignored)
+      const context = await authService.getAuthoritativeContext(req.user.id);
+      if (!context) {
         return res.status(401).json({ error: "Authentication required." });
       }
 
-      // step-2: forward independent stateless question + verified role to Python RAG backend
-      const result = await ragClient.askQuestion(question, role);
+      // step-2: forward independent stateless question + verified ACL tags to Python RAG
+      const result = await ragClient.askQuestion(
+        question,
+        context.role,
+        context.allowed_roles
+      );
       return res.status(200).json(result);
     } catch (err) {
       return next(err);
