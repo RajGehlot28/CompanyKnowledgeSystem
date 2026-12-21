@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.auth import CallerContext, Role, make_auth_dependencies
 from app.config import Settings, load_settings
 from app.embedding_service import EmbeddingProvider, create_embedding_provider
+from app.eval_service import EvalService
 from app.exceptions import AppError, NotFoundError, ValidationError
 from app.ingestion_service import IngestionService, metadata_to_schema
 from app.llm_service import LLMProvider, create_llm_provider
@@ -21,6 +22,8 @@ from app.schemas import (
     DeleteDocumentResponse,
     DocumentInfo,
     DocumentListResponse,
+    EvalRemarkRequest,
+    EvalRunItemRequest,
     HealthResponse,
     UpdateDocumentMetadataRequest,
     UploadResponse,
@@ -35,6 +38,8 @@ def create_app(
     embedding_provider: EmbeddingProvider | None = None,
     vector_store: QdrantStore | None = None,
     llm_provider: LLMProvider | None = None,
+    judge_llm_provider: LLMProvider | None = None,
+    eval_service: EvalService | None = None,
 ) -> FastAPI:
     """Create and wire the FastAPI app (injectable dependencies for tests)."""
     active_settings = settings or load_settings()
@@ -43,12 +48,23 @@ def create_app(
     active_embeddings = embedding_provider or create_embedding_provider(active_settings)
     active_store = vector_store or QdrantStore.from_settings(active_settings)
     active_llm = llm_provider
+    active_judge_llm = judge_llm_provider
+    active_eval_service = eval_service or EvalService()
 
     def _get_llm() -> LLMProvider:
         nonlocal active_llm
         if active_llm is None:
             active_llm = create_llm_provider(active_settings)
         return active_llm
+
+    def _get_judge_llm() -> LLMProvider:
+        nonlocal active_judge_llm
+        if active_judge_llm is None:
+            active_judge_llm = create_llm_provider(
+                active_settings,
+                model_override=active_settings.eval_judge_model,
+            )
+        return active_judge_llm
 
     retriever = VectorRetriever(
         embedding_provider=active_embeddings,
@@ -104,7 +120,7 @@ def create_app(
     async def upload_documents(
         files: list[UploadFile] = File(...),
         access_level: str = Form(default="all"),
-        department: str = Form(default="general"),
+        department: str = Form(default="operations"),
         sensitivity: str = Form(default="internal"),
         allowed_roles: str | None = Form(default=None),
         _: Role = Depends(get_admin_role),
@@ -202,6 +218,45 @@ def create_app(
             question=cleaned,
             role=caller.role,
             match_roles=match_roles,
+        )
+
+    @app.get("/eval/runs")
+    async def list_eval_runs(_: Role = Depends(get_admin_role)):
+        return {
+            "runs": active_eval_service.list_runs(),
+            "judge_model": active_settings.eval_judge_model,
+        }
+
+    @app.get("/eval/runs/{run_id}")
+    async def get_eval_run(run_id: str, _: Role = Depends(get_admin_role)):
+        return active_eval_service.get_run(run_id)
+
+    @app.post("/eval/runs/{run_id}/run-item")
+    async def run_eval_item(
+        run_id: str,
+        request: EvalRunItemRequest,
+        _: Role = Depends(get_admin_role),
+    ):
+        pipeline = RAGPipeline(retriever=retriever, llm_provider=_get_llm())
+        return await active_eval_service.run_item(
+            run_id=run_id,
+            item_id=request.item_id,
+            pipeline=pipeline,
+            judge_llm=_get_judge_llm(),
+        )
+
+    @app.patch("/eval/runs/{run_id}/items/{item_id}")
+    async def remark_eval_item(
+        run_id: str,
+        item_id: str,
+        request: EvalRemarkRequest,
+        _: Role = Depends(get_admin_role),
+    ):
+        return active_eval_service.save_human_remark(
+            run_id=run_id,
+            item_id=item_id,
+            human_score=request.human_score,
+            human_note=request.human_note,
         )
 
     return app

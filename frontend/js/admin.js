@@ -169,7 +169,7 @@ function renderDocuments() {
     tr.appendChild(nameTd);
 
     const deptTd = document.createElement("td");
-    const dept = String(doc.department || "general").toLowerCase();
+    const dept = String(doc.department || "operations").toLowerCase();
     deptTd.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
     tr.appendChild(deptTd);
 
@@ -202,7 +202,7 @@ function renderDocuments() {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "btn btn-ghost btn-sm";
-    editBtn.textContent = "Edit ACL";
+    editBtn.textContent = "Edit Roles";
     editBtn.addEventListener("click", () => openEditModal(doc));
     actions.appendChild(editBtn);
 
@@ -286,7 +286,7 @@ async function handleDeleteDocument(documentId, filename, btn) {
 function openEditModal(doc) {
   editingDocId = doc.document_id;
   editModalFilename.textContent = doc.filename;
-  editDepartment.value = doc.department || "general";
+  editDepartment.value = doc.department || "operations";
   editSensitivity.value = doc.sensitivity || "internal";
   setCheckedRoles(editRolesGroup, doc.allowed_roles);
   clearBanner(editError);
@@ -395,7 +395,7 @@ function renderUsers(users) {
 
     const nameTd = document.createElement("td");
     nameTd.className = "filename-cell";
-    nameTd.textContent = user.username;
+    nameTd.textContent = user.email;
     tr.appendChild(nameTd);
 
     const roleTd = document.createElement("td");
@@ -407,11 +407,11 @@ function renderUsers(users) {
     const deptTd = document.createElement("td");
     const select = document.createElement("select");
     select.className = "dept-inline-select";
-    for (const dept of ["general", "hr", "sales", "legal"]) {
+    for (const dept of ["hr", "sales", "legal", "finance", "engineering", "marketing", "operations"]) {
       const opt = document.createElement("option");
       opt.value = dept;
       opt.textContent = dept.toUpperCase();
-      opt.selected = (user.department || "general") === dept;
+      opt.selected = (user.department || "operations") === dept;
       select.appendChild(opt);
     }
     if (user.role === "admin") {
@@ -443,7 +443,7 @@ function renderUsers(users) {
           await window.Api.updateUserDepartment(user.id, select.value);
           showBanner(
             usersFeedback,
-            `Updated ${user.username}'s department to ${select.value.toUpperCase()}.`
+            `Updated ${user.email}'s department to ${select.value.toUpperCase()}.`
           );
         } catch (err) {
           showBanner(usersError, err.message || "Failed to update department.");
@@ -561,8 +561,8 @@ async function bootstrap() {
       return;
     }
 
-    adminAvatar.textContent = String(user.username || "AD").slice(0, 2).toUpperCase();
-    adminUsername.textContent = user.username;
+    adminAvatar.textContent = String(user.email || "AD").slice(0, 2).toUpperCase();
+    adminUsername.textContent = user.email;
     setHidden(adminShell, false);
     await Promise.all([loadDocuments(), loadUsers()]);
   } catch {

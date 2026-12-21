@@ -48,7 +48,7 @@ function parseAllowedRoles(raw) {
 }
 
 function validateMetadataInput(body = {}) {
-  const department = String(body.department || "general").trim().toLowerCase();
+  const department = String(body.department || "operations").trim().toLowerCase();
   if (!DOCUMENT_DEPARTMENTS.has(department)) {
     return { error: "Invalid department." };
   }

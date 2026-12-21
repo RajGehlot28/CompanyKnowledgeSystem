@@ -54,7 +54,7 @@ class IngestionService:
         raw_filename: str | None,
         data: bytes,
         access_level: str = "all",
-        department: str = "general",
+        department: str = "operations",
         sensitivity: str = "internal",
         allowed_roles: str | list[str] | None = None,
     ) -> DocumentInfo:
@@ -115,7 +115,7 @@ class IngestionService:
         self,
         files: list[tuple[str | None, bytes]],
         access_level: str = "all",
-        department: str = "general",
+        department: str = "operations",
         sensitivity: str = "internal",
         allowed_roles: str | list[str] | None = None,
     ) -> UploadResponse:

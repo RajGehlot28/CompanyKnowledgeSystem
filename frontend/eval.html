@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Golden Dataset Evaluation — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="evalShell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Evaluation Lab</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Evaluation navigation">
+        <a href="./admin-dashboard.html" class="nav-item nav-link">← Back to Admin Console</a>
+        <div class="nav-item active">Golden Dataset Eval</div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminEmail" class="user-name">admin@mail.com</div>
+            <div id="judgeModelLabel" class="sidebar-user-sub">Judge: gemini-3.5-flash-lite</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <main class="admin-content">
+      <header class="page-header">
+        <div>
+          <h1>Golden Dataset Testing &amp; Review</h1>
+          <p class="muted small">
+            Runs all 80 benchmark queries through RAG + LLM-as-a-judge, tracks RAG tokens separately, and lets you remark any answer.
+          </p>
+        </div>
+
+        <div class="eval-controls">
+          <label class="inline-field">
+            <span class="xsmall muted">Run ID</span>
+            <input id="runIdInput" type="text" value="v2_baseline" maxlength="40" class="run-id-input" list="existingRuns" />
+            <datalist id="existingRuns"></datalist>
+          </label>
+
+          <label class="inline-field">
+            <span class="xsmall muted">Delay (sec)</span>
+            <input id="delayInput" type="number" min="0" max="60" value="4" class="delay-input" />
+          </label>
+
+          <button id="loadRunBtn" type="button" class="btn btn-ghost btn-sm">Load</button>
+          <button id="runPendingBtn" type="button" class="btn btn-primary btn-sm">Run Pending</button>
+          <button id="stopRunBtn" type="button" class="btn btn-danger btn-sm hidden">Pause / Stop</button>
+        </div>
+      </header>
+
+      <div id="evalError" class="alert alert-error hidden" role="alert"></div>
+      <div id="evalStatus" class="info-note hidden" role="status"></div>
+
+      <!-- KPI Metrics Grid -->
+      <section class="eval-kpi-grid" aria-label="Evaluation summary metrics">
+        <div class="kpi-card">
+          <div class="kpi-label">LLM Strict Accuracy</div>
+          <div id="kpiLlmAcc" class="kpi-value">—</div>
+          <div id="kpiLlmSub" class="xsmall muted">0 / 0 evaluated</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Your Strict Accuracy</div>
+          <div id="kpiHumanAcc" class="kpi-value">—</div>
+          <div id="kpiHumanSub" class="xsmall muted">0 reviewed</div>
+        </div>
+        <div class="kpi-card kpi-card-accent">
+          <div class="kpi-label">Effective Accuracy</div>
+          <div id="kpiEffAcc" class="kpi-value">—</div>
+          <div id="kpiEffSub" class="xsmall muted">Your remark overrides LLM</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">LLM vs You Agreement</div>
+          <div id="kpiAgree" class="kpi-value">—</div>
+          <div id="kpiDisagreeSub" class="xsmall muted">0 disagreements</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg RAG Tokens / Query</div>
+          <div id="kpiTokens" class="kpi-value">—</div>
+          <div id="kpiTokensSub" class="xsmall muted">Single: — · Compound: —</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">ACL Leakage (Blocked)</div>
+          <div id="kpiLeak" class="kpi-value">—</div>
+          <div id="kpiRetrievalSub" class="xsmall muted">Recall@K: — · MRR: —</div>
+        </div>
+      </section>
+
+      <!-- Secondary Breakdown Strip -->
+      <section class="card eval-breakdown">
+        <div id="breakdownChips" class="breakdown-row"></div>
+      </section>
+
+      <!-- Filter & Search Bar -->
+      <section class="card">
+        <div class="eval-filter-bar">
+          <div id="filterGroup" class="filter-chips" role="tablist" aria-label="Filter benchmark items">
+            <button type="button" class="filter-chip active" data-filter="all">All</button>
+            <button type="button" class="filter-chip" data-filter="pending">Pending</button>
+            <button type="button" class="filter-chip" data-filter="disagree">Disagreements</button>
+            <button type="button" class="filter-chip" data-filter="failed">Failed (&lt; 1)</button>
+            <button type="button" class="filter-chip" data-filter="single">Single</button>
+            <button type="button" class="filter-chip" data-filter="compound">Compound</button>
+            <button type="button" class="filter-chip" data-filter="blocked">Blocked</button>
+            <button type="button" class="filter-chip" data-filter="unanswerable">Unanswerable</button>
+          </div>
+          <input id="searchInput" type="search" class="search-input" placeholder="Search question, ID, or department..." />
+        </div>
+      </section>
+
+      <!-- Review Items List -->
+      <section id="itemsContainer" class="stack"></section>
+    </main>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/eval.js"></script>
+</body>
+</html>

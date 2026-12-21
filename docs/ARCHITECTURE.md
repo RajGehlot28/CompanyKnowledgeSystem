@@ -5,7 +5,7 @@
 V2 builds directly on V1 with industry-standard document-level ACL metadata synced across PostgreSQL and Qdrant:
 
 - **PostgreSQL (`node_backend/src/db/database.js`):**
-  - `users`: `id`, `username`, `password_hash`, `role` (`admin` | `user`), `department` (`general` | `hr` | `sales` | `legal`), `created_at`
+  - `users`: `id`, `email`, `password_hash`, `role` (`admin` | `user`), `department` (`hr` | `sales` | `legal` | `finance` | `engineering` | `marketing` | `operations`), `created_at`
   - `sessions`: `token_hash` (SHA-256), `user_id`, `expires_at`, `created_at`
   - `documents`: `document_id`, `filename`, `file_type`, `department`, `sensitivity` (`public` | `internal` | `confidential`), `allowed_roles` (`TEXT[]`, GIN-indexed, always contains `'admin'`), `chunk_count`, `content_hash`, `uploaded_by`, `created_at`
 - **Qdrant (`rag_backend/app/qdrant_store.py`):**
@@ -89,6 +89,7 @@ Every chunk stored in Qdrant carries the following payload metadata:
     3. *Synthesize once:* Make one final LLM call with all gathered context to produce a single unified answer with citations — explicitly marking `"insufficient information"` for any sub-question not supported by the documents.
 - **Memory (future):** Short-term conversational memory, long-term user memory, chat history persistence.
 - **Evaluation & Observability (future):** Offline/online RAG evals, faithfulness metrics, latency/cost dashboards, experiment tracking.
+  - **Optional claim verification (V5):** Post-generation claim-level faithfulness check (NLI or judge pass comparing each claim against retrieved chunks) to flag or strip unsupported claims before returning answers; intentionally deferred from V2/V3.
 - **Enterprise Security & Deployment (future):**
   - Advanced prompt-injection and jailbreak detection / adversarial input defense.
   - Fine-grained ABAC and document-level/department-level ACLs.

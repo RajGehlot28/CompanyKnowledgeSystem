@@ -28,13 +28,16 @@
         <button id="navAsk" type="button" class="nav-item" data-tab="ask">
           Ask Knowledge AI
         </button>
+        <a href="./eval.html" class="nav-item nav-link">
+          Golden Dataset Eval
+        </a>
       </nav>
 
       <div class="sidebar-footer">
         <div class="sidebar-user">
           <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
           <div>
-            <div id="adminUsername" class="user-name">admin</div>
+            <div id="adminUsername" class="user-name">admin@mail.com</div>
             <div class="sidebar-user-sub">Full ACL Access</div>
           </div>
         </div>
@@ -92,10 +95,13 @@
               <label class="field">
                 <span>Department</span>
                 <select id="uploadDepartment">
-                  <option value="general">General</option>
                   <option value="hr">HR</option>
                   <option value="sales">Sales</option>
-                  <option value="legal">Legal &amp; Compliance</option>
+                  <option value="legal">Legal</option>
+                  <option value="finance">Finance</option>
+                  <option value="engineering">Engineering</option>
+                  <option value="marketing">Marketing</option>
+                  <option value="operations">Operations</option>
                   <option value="executive">Executive</option>
                 </select>
               </label>
@@ -134,8 +140,20 @@
                   <span>Legal</span>
                 </label>
                 <label class="check-chip">
-                  <input type="checkbox" value="general" />
-                  <span>General</span>
+                  <input type="checkbox" value="finance" />
+                  <span>Finance</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="engineering" />
+                  <span>Engineering</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="marketing" />
+                  <span>Marketing</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="operations" />
+                  <span>Operations</span>
                 </label>
               </div>
             </div>
@@ -201,7 +219,7 @@
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>Username</th>
+                  <th>Email</th>
                   <th>Role</th>
                   <th>Department</th>
                   <th>Created</th>
@@ -282,10 +300,13 @@
           <label class="field">
             <span>Department</span>
             <select id="editDepartment">
-              <option value="general">General</option>
               <option value="hr">HR</option>
               <option value="sales">Sales</option>
-              <option value="legal">Legal &amp; Compliance</option>
+              <option value="legal">Legal</option>
+              <option value="finance">Finance</option>
+              <option value="engineering">Engineering</option>
+              <option value="marketing">Marketing</option>
+              <option value="operations">Operations</option>
               <option value="executive">Executive</option>
             </select>
           </label>
@@ -324,8 +345,20 @@
               <span>Legal</span>
             </label>
             <label class="check-chip">
-              <input type="checkbox" value="general" />
-              <span>General</span>
+              <input type="checkbox" value="finance" />
+              <span>Finance</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="engineering" />
+              <span>Engineering</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="marketing" />
+              <span>Marketing</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="operations" />
+              <span>Operations</span>
             </label>
           </div>
         </div>

@@ -87,7 +87,7 @@ class RagClient {
 
   async uploadDocuments(files, metadata, role) {
     const formData = new FormData();
-    const department = metadata.department || "general";
+    const department = metadata.department || "operations";
     const sensitivity = metadata.sensitivity || "internal";
     const allowedRoles = Array.isArray(metadata.allowedRoles) ? metadata.allowedRoles : ["admin"];
 
@@ -134,6 +134,39 @@ class RagClient {
     return this._request("/health", {
       method: "GET",
     });
+  }
+
+  async listEvalRuns(role) {
+    return this._request("/eval/runs", {
+      method: "GET",
+      headers: this._headers(role),
+    });
+  }
+
+  async getEvalRun(runId, role) {
+    return this._request(`/eval/runs/${encodeURIComponent(runId)}`, {
+      method: "GET",
+      headers: this._headers(role),
+    });
+  }
+
+  async runEvalItem(runId, itemId, role) {
+    return this._request(`/eval/runs/${encodeURIComponent(runId)}/run-item`, {
+      method: "POST",
+      headers: this._headers(role, null, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ item_id: itemId }),
+    });
+  }
+
+  async remarkEvalItem(runId, itemId, body, role) {
+    return this._request(
+      `/eval/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`,
+      {
+        method: "PATCH",
+        headers: this._headers(role, null, { "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      }
+    );
   }
 }
 

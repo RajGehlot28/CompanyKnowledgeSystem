@@ -1,9 +1,9 @@
 # Enterprise Knowledge Intelligence Platform (V2)
 
-A clean, modular document-based RAG application with role- & department-level ACLs (`admin`, `general`, `hr`, `sales`, `legal`):
+A clean, modular document-based RAG application with role- & department-level ACLs (`admin`, `hr`, `sales`, `legal`, `finance`, `engineering`, `marketing`, `operations`):
 
 - **Frontend (`frontend/`):** Polished vanilla HTML, CSS, and JavaScript (no framework/build step), served from the Node backend.
-  - **Employee Portal (`/employee.html`):** Login & Sign Up toggle (employees pick their department at signup: `general`, `hr`, `sales`, or `legal`).
+  - **Employee Portal (`/employee.html`):** Login & Sign Up toggle (employees pick their department at signup: `hr`, `sales`, `legal`, `finance`, `engineering`, `marketing`, or `operations`).
   - **Admin Portal (`/admin.html`):** Login only (no public sign up).
   - **Employee Dashboard (`/index.html`):** Read-only authorized document inventory (searchable) + stateless cited Q&A.
   - **Admin Dashboard (`/admin-dashboard.html`):** Sidebar console with KPI summary cards, multi-file upload with ACL metadata (`department`, `sensitivity`, `allowed_roles`), live **Edit ACL** modal (syncs PostgreSQL + Qdrant without re-embedding), delete, **Users & Departments** reassignment, and full Q&A access.
@@ -169,7 +169,7 @@ Open `http://127.0.0.1:3000` in your browser:
 - **Admin Portal (`/admin.html`):** Login only (no public sign up)
 - Swap between portals using the link at the bottom of either card.
 
-> In **development** mode only, if `SEED_ADMIN_PASSWORD` / `SEED_USER_PASSWORD` are unset when the PostgreSQL `users` table is first created, dev-only demo accounts are seeded (`admin` / `Admin@12345` and `employee` / `User@12345`) with a startup warning. Always set explicit passwords via `.env` before deploying.
+> In **development** mode only, if `SEED_ADMIN_PASSWORD` / `SEED_USER_PASSWORD` are unset when the PostgreSQL `users` table is first created, dev-only demo accounts are seeded (`admin@mail.com` / `admin@123` and `employee@mail.com` / `User@12345`) with a startup warning. Always set explicit strong passwords via `.env` before deploying.
 
 ---
 

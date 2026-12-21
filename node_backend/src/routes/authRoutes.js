@@ -37,13 +37,13 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
   router.post("/signup", signupLimiter, async (req, res, next) => {
     try {
-      const { username, password, department } = req.body || {};
-      if (typeof username !== "string" || typeof password !== "string") {
-        return res.status(400).json({ error: "Username and password are required." });
+      const { email, password, department } = req.body || {};
+      if (typeof email !== "string" || typeof password !== "string") {
+        return res.status(400).json({ error: "Email and password are required." });
       }
 
       // Role field in the body is intentionally ignored — signup is employee-only
-      const result = await authService.signupEmployee(username, password, department);
+      const result = await authService.signupEmployee(email, password, department);
       res.cookie(config.sessionCookieName, result.token, cookieOptions());
       return res.status(201).json({ user: result.user });
     } catch (err) {
@@ -56,9 +56,9 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
   router.post("/login", loginLimiter, async (req, res, next) => {
     try {
-      const { username, password, portal } = req.body || {};
-      if (typeof username !== "string" || typeof password !== "string") {
-        return res.status(400).json({ error: "Username and password are required." });
+      const { email, password, portal } = req.body || {};
+      if (typeof email !== "string" || typeof password !== "string") {
+        return res.status(400).json({ error: "Email and password are required." });
       }
 
       let normalizedPortal = null;
@@ -70,9 +70,9 @@ function createAuthRouter({ authService, config, requireAuth }) {
         normalizedPortal = candidate;
       }
 
-      const result = await authService.login(username, password, normalizedPortal);
+      const result = await authService.login(email, password, normalizedPortal);
       if (!result) {
-        return res.status(401).json({ error: "Invalid username or password." });
+        return res.status(401).json({ error: "Invalid email or password." });
       }
 
       res.cookie(config.sessionCookieName, result.token, cookieOptions());

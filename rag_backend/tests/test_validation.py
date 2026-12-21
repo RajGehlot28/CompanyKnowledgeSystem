@@ -53,16 +53,16 @@ def test_resolve_allowed_roles_and_acl_tags():
     assert resolve_allowed_roles("all") == ("all", ["admin", "all"])
     assert resolve_allowed_roles("admin_only") == ("admin_only", ["admin"])
     assert resolve_allowed_roles("all", ["sales"]) == ("department", ["admin", "sales"])
-    assert normalize_allowed_roles('["hr", "sales"]') == ["admin", "hr", "sales"]
+    assert normalize_allowed_roles('["hr", "finance"]') == ["admin", "finance", "hr"]
     assert validate_caller_match_roles("admin", None) == ["admin"]
-    assert validate_caller_match_roles("user", "all,sales") == ["all", "sales"]
+    assert validate_caller_match_roles("user", "all,engineering") == ["all", "engineering"]
 
     with pytest.raises(ValidationError):
         resolve_allowed_roles("superadmin")
     with pytest.raises(ValidationError):
         validate_caller_match_roles("user", "admin")
     with pytest.raises(ValidationError):
-        validate_department("unknown")
+        validate_department("general")
     with pytest.raises(ValidationError):
         validate_sensitivity("secret")
 

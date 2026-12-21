@@ -7,15 +7,16 @@ const logger = require("../logger");
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
-  username TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-  department TEXT NOT NULL DEFAULT 'general',
+  department TEXT NOT NULL DEFAULT 'operations',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Safe idempotent migration for existing V1 databases
-ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'general';
+-- Safe idempotent migrations for existing V1/V2 databases
+ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'operations';
+ALTER TABLE users ALTER COLUMN department SET DEFAULT 'operations';
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -28,7 +29,7 @@ CREATE TABLE IF NOT EXISTS documents (
   document_id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
   file_type TEXT NOT NULL,
-  department TEXT NOT NULL CHECK (department IN ('general', 'hr', 'sales', 'legal', 'executive')),
+  department TEXT NOT NULL CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive')),
   sensitivity TEXT NOT NULL CHECK (sensitivity IN ('public', 'internal', 'confidential')),
   allowed_roles TEXT[] NOT NULL,
   chunk_count INTEGER NOT NULL DEFAULT 0,
@@ -40,6 +41,39 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_documents_allowed_roles ON documents USING GIN(allowed_roles);
+`;
+
+const MIGRATE_GENERAL_DEPT_SQL = `
+UPDATE users SET department = 'operations' WHERE department = 'general';
+UPDATE documents SET department = 'operations' WHERE department = 'general';
+UPDATE documents
+  SET allowed_roles = array_remove(allowed_roles, 'general')
+  WHERE 'general' = ANY(allowed_roles);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'documents_department_check'
+  ) THEN
+    ALTER TABLE documents DROP CONSTRAINT documents_department_check;
+  END IF;
+  ALTER TABLE documents ADD CONSTRAINT documents_department_check
+    CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive'));
+END $$;
+`;
+
+const MIGRATE_USERNAME_TO_EMAIL_SQL = `
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'username'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'email'
+  ) THEN
+    ALTER TABLE users RENAME COLUMN username TO email;
+  END IF;
+END $$;
 `;
 
 function resolveSslOption(config) {
@@ -136,20 +170,22 @@ class AppDatabase {
   }
 
   async initialize() {
+    await this.pool.query(MIGRATE_USERNAME_TO_EMAIL_SQL);
     await this.pool.query(SCHEMA_SQL);
+    await this.pool.query(MIGRATE_GENERAL_DEPT_SQL);
   }
 
-  async findUserByUsername(username) {
+  async findUserByEmail(email) {
     const { rows } = await this.pool.query(
-      "SELECT id, username, password_hash, role, department, created_at FROM users WHERE username = $1",
-      [username]
+      "SELECT id, email, password_hash, role, department, created_at FROM users WHERE LOWER(email) = LOWER($1)",
+      [email]
     );
     return rows[0] || null;
   }
 
   async findUserById(userId) {
     const { rows } = await this.pool.query(
-      "SELECT id, username, role, department, created_at FROM users WHERE id = $1",
+      "SELECT id, email, role, department, created_at FROM users WHERE id = $1",
       [userId]
     );
     return rows[0] || null;
@@ -162,7 +198,7 @@ class AppDatabase {
 
   async listUsers() {
     const { rows } = await this.pool.query(
-      "SELECT id, username, role, department, created_at FROM users ORDER BY id ASC"
+      "SELECT id, email, role, department, created_at FROM users ORDER BY id ASC"
     );
     return rows;
   }
@@ -172,7 +208,7 @@ class AppDatabase {
       `UPDATE users
        SET department = $1
        WHERE id = $2
-       RETURNING id, username, role, department, created_at`,
+       RETURNING id, email, role, department, created_at`,
       [department, userId]
     );
     return rows[0] || null;
@@ -183,12 +219,23 @@ class AppDatabase {
     return rows[0] ? rows[0].count : 0;
   }
 
-  async createUser(username, passwordHash, role, department = "general") {
+  async createUser(email, passwordHash, role, department = "operations") {
     const { rows } = await this.pool.query(
-      `INSERT INTO users (username, password_hash, role, department, created_at)
+      `INSERT INTO users (email, password_hash, role, department, created_at)
        VALUES ($1, $2, $3, $4, NOW())
-       RETURNING id, username, role, department, created_at`,
-      [username, passwordHash, role, department]
+       RETURNING id, email, role, department, created_at`,
+      [email.toLowerCase(), passwordHash, role, department]
+    );
+    return rows[0] || null;
+  }
+
+  async updateAdminCredentials(oldEmails, newEmail, newPasswordHash) {
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET email = $1, password_hash = $2
+       WHERE role = 'admin' AND (LOWER(email) = ANY($3::text[]))
+       RETURNING id, email, role, department`,
+      [newEmail.toLowerCase(), newPasswordHash, oldEmails.map((e) => e.toLowerCase())]
     );
     return rows[0] || null;
   }
@@ -217,7 +264,6 @@ class AppDatabase {
     await this.pool.query("DELETE FROM sessions WHERE expires_at <= NOW()");
   }
 
-  // Document ACL metadata repository methods
   async upsertDocument(doc, uploadedByUserId = null) {
     const { rows } = await this.pool.query(
       `INSERT INTO documents (
@@ -236,7 +282,7 @@ class AppDatabase {
         doc.document_id,
         doc.filename,
         doc.file_type,
-        doc.department || "general",
+        doc.department || "operations",
         doc.sensitivity || "internal",
         doc.allowed_roles || ["admin"],
         doc.chunk_count || 0,
@@ -304,7 +350,7 @@ async function seedDefaultUsers(database, config) {
   }
 
   const isProd = config.nodeEnv === "production";
-  const adminPassword = config.seedAdminPassword || (isProd ? "" : "Admin@12345");
+  const adminPassword = config.seedAdminPassword || (isProd ? "" : "admin@123");
   const userPassword = config.seedUserPassword || (isProd ? "" : "User@12345");
 
   if (!adminPassword || !userPassword) {
@@ -320,8 +366,8 @@ async function seedDefaultUsers(database, config) {
     );
   }
 
-  await database.createUser(config.seedAdminUsername, hashPassword(adminPassword), "admin", "general");
-  await database.createUser(config.seedUserUsername, hashPassword(userPassword), "user", "general");
+  await database.createUser(config.seedAdminEmail, hashPassword(adminPassword), "admin", "operations");
+  await database.createUser(config.seedUserEmail, hashPassword(userPassword), "user", "operations");
   logger.info("Initialized default admin and user accounts in PostgreSQL database.");
 }
 

@@ -5,7 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 UserRole = Literal["admin", "user"]
-Department = Literal["general", "hr", "sales", "legal", "executive"]
+Department = Literal[
+    "hr",
+    "sales",
+    "legal",
+    "finance",
+    "engineering",
+    "marketing",
+    "operations",
+    "executive",
+]
 Sensitivity = Literal["public", "internal", "confidential"]
 AccessLevel = Literal["all", "department", "admin_only"]
 
@@ -19,7 +28,7 @@ class AskRequest(BaseModel):
 class Citation(BaseModel):
     document_id: str
     filename: str
-    department: str = "general"
+    department: str = "operations"
     pages: list[int] = Field(default_factory=list)
     score: float
     excerpt: str
@@ -37,7 +46,7 @@ class DocumentInfo(BaseModel):
     filename: str
     file_type: str
     upload_timestamp: str
-    department: Department = "general"
+    department: Department = "operations"
     sensitivity: Sensitivity = "internal"
     allowed_roles: list[str]
     access_level: AccessLevel
@@ -79,3 +88,12 @@ class HealthResponse(BaseModel):
     status: str
     qdrant_connected: bool
     collection: str
+
+
+class EvalRunItemRequest(BaseModel):
+    item_id: str = Field(..., min_length=1, max_length=20)
+
+
+class EvalRemarkRequest(BaseModel):
+    human_score: float | None = None
+    human_note: str = Field(default="", max_length=500)

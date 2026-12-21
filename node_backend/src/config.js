@@ -65,9 +65,13 @@ function loadConfig(overrides = {}) {
   );
   const ragTimeoutMs = parsePositiveInt(process.env.RAG_TIMEOUT_MS, 45000, "RAG_TIMEOUT_MS");
 
-  const seedAdminUsername = (overrides.seedAdminUsername ?? process.env.SEED_ADMIN_USERNAME ?? "admin").trim();
+  const seedAdminEmail = (
+    overrides.seedAdminEmail ?? process.env.SEED_ADMIN_EMAIL ?? "admin@mail.com"
+  ).trim().toLowerCase();
   const seedAdminPassword = (overrides.seedAdminPassword ?? process.env.SEED_ADMIN_PASSWORD ?? "").trim();
-  const seedUserUsername = (overrides.seedUserUsername ?? process.env.SEED_USER_USERNAME ?? "employee").trim();
+  const seedUserEmail = (
+    overrides.seedUserEmail ?? process.env.SEED_USER_EMAIL ?? "employee@mail.com"
+  ).trim().toLowerCase();
   const seedUserPassword = (overrides.seedUserPassword ?? process.env.SEED_USER_PASSWORD ?? "").trim();
 
   if (nodeEnv === "production" && !internalApiKey) {
@@ -96,9 +100,9 @@ function loadConfig(overrides = {}) {
     maxFileSizeMb,
     maxFilesPerUpload,
     ragTimeoutMs,
-    seedAdminUsername,
+    seedAdminEmail,
     seedAdminPassword,
-    seedUserUsername,
+    seedUserEmail,
     seedUserPassword,
     frontendDir: path.join(__dirname, "..", "..", "frontend"),
   });

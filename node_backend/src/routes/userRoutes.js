@@ -26,7 +26,7 @@ function createUserRouter({ database, requireAuth, requireRole }) {
       const department = String((req.body && req.body.department) || "").trim().toLowerCase();
       if (!EMPLOYEE_DEPARTMENTS.has(department)) {
         return res.status(400).json({
-          error: "Invalid department. Allowed: general, hr, sales, legal.",
+          error: "Invalid department. Allowed: hr, sales, legal, finance, engineering, marketing, operations.",
         });
       }
 

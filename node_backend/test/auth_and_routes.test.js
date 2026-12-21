@@ -23,25 +23,26 @@ function createFakePostgresDb(seedUsers = []) {
     const id = nextId++;
     users.set(id, {
       id,
-      username: u.username,
+      email: u.email.toLowerCase(),
       password_hash: hashPassword(u.password),
       role: u.role,
-      department: u.department || "general",
+      department: u.department || "operations",
       created_at: new Date().toISOString(),
     });
   }
 
   return {
-    async findUserByUsername(username) {
+    async findUserByEmail(email) {
+      const target = String(email || "").toLowerCase();
       for (const u of users.values()) {
-        if (u.username === username) return { ...u };
+        if (u.email.toLowerCase() === target) return { ...u };
       }
       return null;
     },
     async findUserById(userId) {
       const u = users.get(userId);
       return u
-        ? { id: u.id, username: u.username, role: u.role, department: u.department, created_at: u.created_at }
+        ? { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at }
         : null;
     },
     async getUserRoleById(userId) {
@@ -51,7 +52,7 @@ function createFakePostgresDb(seedUsers = []) {
     async listUsers() {
       return Array.from(users.values()).map((u) => ({
         id: u.id,
-        username: u.username,
+        email: u.email,
         role: u.role,
         department: u.department,
         created_at: u.created_at,
@@ -61,11 +62,12 @@ function createFakePostgresDb(seedUsers = []) {
       const u = users.get(userId);
       if (!u) return null;
       u.department = department;
-      return { id: u.id, username: u.username, role: u.role, department: u.department, created_at: u.created_at };
+      return { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
     },
-    async createUser(username, passwordHash, role, department = "general") {
+    async createUser(email, passwordHash, role, department = "operations") {
+      const normalized = email.toLowerCase();
       for (const u of users.values()) {
-        if (u.username === username) {
+        if (u.email.toLowerCase() === normalized) {
           const dupErr = new Error("duplicate key");
           dupErr.code = "23505";
           throw dupErr;
@@ -74,7 +76,7 @@ function createFakePostgresDb(seedUsers = []) {
       const id = nextId++;
       const row = {
         id,
-        username,
+        email: normalized,
         password_hash: passwordHash,
         role,
         department,
@@ -83,7 +85,7 @@ function createFakePostgresDb(seedUsers = []) {
       users.set(id, row);
       return {
         id: row.id,
-        username: row.username,
+        email: row.email,
         role: row.role,
         department: row.department,
         created_at: row.created_at,
@@ -130,11 +132,6 @@ function createFakePostgresDb(seedUsers = []) {
     },
     async deleteDocumentRecord(documentId) {
       return documents.delete(documentId);
-    },
-    setRole(username, role) {
-      for (const u of users.values()) {
-        if (u.username === username) u.role = role;
-      }
     },
     async close() {},
   };
@@ -242,7 +239,7 @@ describe("PostgreSQL configuration & Render SSL", () => {
   });
 });
 
-describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
+describe("Node V2 email auth, ACL, user management, and dashboard routes", () => {
   let database;
   let server;
   let ragCalls;
@@ -254,15 +251,15 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       nodeEnv: "testing",
       internalApiKey: "node-test-internal-key",
       cookieSecure: false,
-      seedAdminUsername: "admin",
-      seedAdminPassword: "AdminTestPassword!1",
-      seedUserUsername: "employee",
+      seedAdminEmail: "admin@mail.com",
+      seedAdminPassword: "admin@123",
+      seedUserEmail: "employee@mail.com",
       seedUserPassword: "UserTestPassword!1",
     });
     database = createFakePostgresDb([
-      { username: "admin", password: "AdminTestPassword!1", role: "admin", department: "general" },
-      { username: "sales_rep", password: "UserTestPassword!1", role: "user", department: "sales" },
-      { username: "hr_rep", password: "UserTestPassword!1", role: "user", department: "hr" },
+      { email: "admin@mail.com", password: "admin@123", role: "admin", department: "operations" },
+      { email: "sales@mail.com", password: "UserTestPassword!1", role: "user", department: "sales" },
+      { email: "hr@mail.com", password: "UserTestPassword!1", role: "user", department: "hr" },
     ]);
 
     const fakeRagClient = {
@@ -307,6 +304,22 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       async checkHealth() {
         return { status: "ok", qdrant_connected: true, collection: "test" };
       },
+      async listEvalRuns(role) {
+        ragCalls.push({ action: "eval_runs", role });
+        return { runs: ["v2_baseline"], judge_model: "gemini-3.5-flash-lite" };
+      },
+      async getEvalRun(runId, role) {
+        ragCalls.push({ action: "eval_get", runId, role });
+        return { run_id: runId, summary: {}, items: [] };
+      },
+      async runEvalItem(runId, itemId, role) {
+        ragCalls.push({ action: "eval_run_item", runId, itemId, role });
+        return { item_id: itemId, result: {}, summary: {} };
+      },
+      async remarkEvalItem(runId, itemId, body, role) {
+        ragCalls.push({ action: "eval_remark", runId, itemId, body, role });
+        return { item_id: itemId, result: {}, summary: {} };
+      },
     };
 
     const app = createApp({ config, database, ragClient: fakeRagClient });
@@ -318,23 +331,32 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
     await database.close();
   });
 
-  it("handles signup with chosen department (never admin) and rejects invalid department", async () => {
+  it("handles email signup with chosen department and rejects invalid email or department", async () => {
     const signupRes = await request(server, {
       method: "POST",
       path: "/api/auth/signup",
       headers: { "Content-Type": "application/json" },
-      body: { username: "new_sales", password: "StrongPassword!1", department: "sales", role: "admin" },
+      body: { email: "New.Sales@mail.com", password: "StrongPassword!1", department: "sales", role: "admin" },
     });
     assert.equal(signupRes.status, 201);
+    assert.equal(signupRes.body.user.email, "new.sales@mail.com");
     assert.equal(signupRes.body.user.role, "user");
     assert.equal(signupRes.body.user.department, "sales");
     assert.deepEqual(signupRes.body.user.allowed_roles, ["all", "sales"]);
+
+    const badEmail = await request(server, {
+      method: "POST",
+      path: "/api/auth/signup",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "not-an-email", password: "StrongPassword!1", department: "sales" },
+    });
+    assert.equal(badEmail.status, 400);
 
     const badDept = await request(server, {
       method: "POST",
       path: "/api/auth/signup",
       headers: { "Content-Type": "application/json" },
-      body: { username: "bad_dept", password: "StrongPassword!1", department: "admin" },
+      body: { email: "ok@mail.com", password: "StrongPassword!1", department: "general" },
     });
     assert.equal(badDept.status, 400);
   });
@@ -357,7 +379,7 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "sales_rep", password: "UserTestPassword!1", portal: "employee" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1", portal: "employee" },
     });
     const salesCookie = extractCookiePair(salesLogin.headers["set-cookie"]);
 
@@ -365,7 +387,7 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "hr_rep", password: "UserTestPassword!1", portal: "employee" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
     });
     const hrCookie = extractCookiePair(hrLogin.headers["set-cookie"]);
 
@@ -373,15 +395,14 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "admin", password: "AdminTestPassword!1", portal: "admin" },
+      body: { email: "ADMIN@mail.com", password: "admin@123", portal: "admin" },
     });
+    assert.equal(adminLogin.status, 200);
     const adminCookie = extractCookiePair(adminLogin.headers["set-cookie"]);
 
-    // Sales sees doc-sales; HR does not
     assert.equal((await request(server, { method: "GET", path: "/api/documents", headers: { Cookie: salesCookie } })).body.documents.length, 1);
     assert.equal((await request(server, { method: "GET", path: "/api/documents", headers: { Cookie: hrCookie } })).body.documents.length, 0);
 
-    // Spoofed role/allowed_roles on /api/ask are ignored
     await request(server, {
       method: "POST",
       path: "/api/ask",
@@ -391,7 +412,6 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
     assert.equal(ragCalls[0].role, "user");
     assert.deepEqual(ragCalls[0].allowedRoles, ["all", "hr"]);
 
-    // HR cannot PATCH doc ACLs
     assert.equal(
       (await request(server, {
         method: "PATCH",
@@ -402,7 +422,6 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       403
     );
 
-    // Admin updates ACL to share doc-sales with HR -> HR now sees it
     const patchRes = await request(server, {
       method: "PATCH",
       path: "/api/documents/doc-sales",
@@ -419,7 +438,7 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "hr_rep", password: "UserTestPassword!1", portal: "employee" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
     });
     const hrCookie = extractCookiePair(hrLogin.headers["set-cookie"]);
 
@@ -429,7 +448,7 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "admin", password: "AdminTestPassword!1", portal: "admin" },
+      body: { email: "admin@mail.com", password: "admin@123", portal: "admin" },
     });
     const adminCookie = extractCookiePair(adminLogin.headers["set-cookie"]);
 
@@ -438,7 +457,6 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
     assert.equal(listRes.body.users.length, 3);
     assert.equal("password_hash" in listRes.body.users[0], false);
 
-    // Move hr_rep (id=3) to legal -> next /api/ask uses ['all', 'legal']
     const updRes = await request(server, {
       method: "PATCH",
       path: "/api/users/3",
@@ -462,7 +480,7 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
       method: "POST",
       path: "/api/auth/login",
       headers: { "Content-Type": "application/json" },
-      body: { username: "sales_rep", password: "UserTestPassword!1" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1" },
     });
     const cookiePair = extractCookiePair(loginRes.headers["set-cookie"]);
     const rawToken = cookiePair.split("=")[1];
@@ -475,12 +493,58 @@ describe("Node V2 auth, ACL, user management, and dashboard routes", () => {
     for (const [route, text] of [
       ["/employee.html", /Employee Portal/],
       ["/admin.html", /Administrator Sign In/],
-      ["/index.html", /Employee Workspace/],
+      ["/index.html", /Employee Assistant/],
       ["/admin-dashboard.html", /Admin Console/],
+      ["/eval.html", /Golden Dataset Testing/],
     ]) {
       const page = await request(server, { method: "GET", path: route });
       assert.equal(page.status, 200);
       assert.match(page.raw, text);
     }
+  });
+
+  it("restricts /api/eval routes to admins and validates run/score inputs", async () => {
+    const empLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const empCookie = extractCookiePair(empLogin.headers["set-cookie"]);
+    assert.equal(
+      (await request(server, { method: "GET", path: "/api/eval/runs", headers: { Cookie: empCookie } })).status,
+      403
+    );
+
+    const adminLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "admin@mail.com", password: "admin@123", portal: "admin" },
+    });
+    const adminCookie = extractCookiePair(adminLogin.headers["set-cookie"]);
+
+    assert.equal(
+      (await request(server, { method: "GET", path: "/api/eval/runs", headers: { Cookie: adminCookie } })).status,
+      200
+    );
+    assert.equal(
+      (await request(server, {
+        method: "PATCH",
+        path: "/api/eval/runs/v2_baseline/items/Q01",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: { human_score: 0.7 },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await request(server, {
+        method: "PATCH",
+        path: "/api/eval/runs/v2_baseline/items/Q01",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: { human_score: 0.5, human_note: "Missing one fact" },
+      })).status,
+      200
+    );
   });
 });

@@ -20,7 +20,7 @@
           Ask questions in plain English and get cited, department-authorized answers powered by Qdrant vector search and Gemini.
         </p>
         <ul class="hero-points">
-          <li><span class="hero-dot"></span>Department-level ACL isolation (HR, Sales, Legal, General)</li>
+          <li><span class="hero-dot"></span>Department-level ACL isolation (HR, Sales, Legal, Finance, Engineering, Marketing, Operations)</li>
           <li><span class="hero-dot"></span>Zero hallucinations — explicit citations on every answer</li>
           <li><span class="hero-dot"></span>Independent, stateless questions with no hidden history</li>
         </ul>
@@ -48,8 +48,8 @@
 
         <form id="loginForm" class="stack" autocomplete="off">
           <label class="field">
-            <span>Username</span>
-            <input id="loginUsername" name="username" type="text" placeholder="Enter your username" required />
+            <span>Email Address</span>
+            <input id="loginEmail" name="email" type="email" placeholder="you@company.com" required />
           </label>
 
           <label class="field">
@@ -64,14 +64,13 @@
 
         <form id="signupForm" class="stack hidden" autocomplete="off">
           <label class="field">
-            <span>Username</span>
+            <span>Email Address</span>
             <input
-              id="signupUsername"
-              name="username"
-              type="text"
-              minlength="3"
-              maxlength="50"
-              placeholder="Choose a username (3-50 chars)"
+              id="signupEmail"
+              name="email"
+              type="email"
+              maxlength="254"
+              placeholder="you@company.com"
               required
             />
           </label>
@@ -79,10 +78,13 @@
           <label class="field">
             <span>Department</span>
             <select id="signupDepartment" name="department" required>
-              <option value="general">General (Company-wide docs)</option>
-              <option value="hr">HR (Human Resources)</option>
+              <option value="hr">HR</option>
               <option value="sales">Sales</option>
-              <option value="legal">Legal &amp; Compliance</option>
+              <option value="legal">Legal</option>
+              <option value="finance">Finance</option>
+              <option value="engineering">Engineering</option>
+              <option value="marketing">Marketing</option>
+              <option value="operations">Operations</option>
             </select>
           </label>
 

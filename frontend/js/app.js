@@ -5,16 +5,8 @@ const userAvatar = document.getElementById("userAvatar");
 const currentUserName = document.getElementById("currentUserName");
 const currentUserRole = document.getElementById("currentUserRole");
 const currentUserDept = document.getElementById("currentUserDept");
+const chatSubtitle = document.getElementById("chatSubtitle");
 const logoutBtn = document.getElementById("logoutBtn");
-
-const docsSubtitle = document.getElementById("docsSubtitle");
-const docSearchInput = document.getElementById("docSearchInput");
-const refreshDocsBtn = document.getElementById("refreshDocsBtn");
-const docsError = document.getElementById("docsError");
-const docsLoading = document.getElementById("docsLoading");
-const docsEmpty = document.getElementById("docsEmpty");
-const docsTableWrapper = document.getElementById("docsTableWrapper");
-const docsTableBody = document.getElementById("docsTableBody");
 
 const askForm = document.getElementById("askForm");
 const questionInput = document.getElementById("questionInput");
@@ -27,8 +19,6 @@ const askedQuestionText = document.getElementById("askedQuestionText");
 const answerText = document.getElementById("answerText");
 const citationsSection = document.getElementById("citationsSection");
 const citationsList = document.getElementById("citationsList");
-
-let allDocuments = [];
 
 function setHidden(el, hidden) {
   el.classList.toggle("hidden", hidden);
@@ -52,8 +42,7 @@ function makeBadge(text, className) {
 }
 
 function initialsFor(name) {
-  const clean = String(name || "U").trim();
-  return clean.slice(0, 2).toUpperCase();
+  return String(name || "U").trim().slice(0, 2).toUpperCase();
 }
 
 function resetAnswerView() {
@@ -64,78 +53,6 @@ function resetAnswerView() {
   setHidden(citationsSection, true);
   setHidden(answerCard, true);
   clearError(askError);
-}
-
-function renderDocuments() {
-  const query = docSearchInput.value.trim().toLowerCase();
-  const filtered = allDocuments.filter((doc) => {
-    if (!query) return true;
-    return (
-      String(doc.filename || "").toLowerCase().includes(query) ||
-      String(doc.department || "").toLowerCase().includes(query) ||
-      String(doc.sensitivity || "").toLowerCase().includes(query)
-    );
-  });
-
-  docsTableBody.replaceChildren();
-  if (filtered.length === 0) {
-    setHidden(docsTableWrapper, true);
-    setHidden(docsEmpty, false);
-    return;
-  }
-
-  for (const doc of filtered) {
-    const tr = document.createElement("tr");
-
-    const nameTd = document.createElement("td");
-    nameTd.className = "filename-cell";
-    nameTd.textContent = doc.filename;
-    tr.appendChild(nameTd);
-
-    const deptTd = document.createElement("td");
-    const dept = String(doc.department || "general").toLowerCase();
-    deptTd.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
-    tr.appendChild(deptTd);
-
-    const sensTd = document.createElement("td");
-    const sens = String(doc.sensitivity || "internal").toLowerCase();
-    sensTd.appendChild(makeBadge(sens.toUpperCase(), `badge-sens-${sens}`));
-    tr.appendChild(sensTd);
-
-    const typeTd = document.createElement("td");
-    typeTd.textContent = String(doc.file_type || "").toUpperCase();
-    tr.appendChild(typeTd);
-
-    const chunksTd = document.createElement("td");
-    chunksTd.textContent = String(doc.chunk_count ?? 0);
-    tr.appendChild(chunksTd);
-
-    docsTableBody.appendChild(tr);
-  }
-
-  setHidden(docsEmpty, true);
-  setHidden(docsTableWrapper, false);
-}
-
-async function loadDocuments() {
-  clearError(docsError);
-  setHidden(docsLoading, false);
-  setHidden(docsEmpty, true);
-  setHidden(docsTableWrapper, true);
-
-  try {
-    const data = await window.Api.listDocuments();
-    allDocuments = Array.isArray(data.documents) ? data.documents : [];
-    renderDocuments();
-  } catch (err) {
-    if (err.status === 401) {
-      window.location.replace("./employee.html");
-      return;
-    }
-    showError(docsError, err.message || "Failed to load authorized documents.");
-  } finally {
-    setHidden(docsLoading, true);
-  }
 }
 
 function renderAnswer(question, data) {
@@ -203,14 +120,6 @@ logoutBtn.addEventListener("click", async () => {
   }
 });
 
-refreshDocsBtn.addEventListener("click", () => {
-  loadDocuments();
-});
-
-docSearchInput.addEventListener("input", () => {
-  renderDocuments();
-});
-
 questionInput.addEventListener("input", () => {
   charCount.textContent = `${questionInput.value.length} / 2000`;
 });
@@ -251,16 +160,17 @@ async function bootstrap() {
       return;
     }
 
-    const dept = String(user.department || "general").toLowerCase();
-    userAvatar.textContent = initialsFor(user.username);
-    currentUserName.textContent = user.username;
+    const dept = String(user.department || "operations").toLowerCase();
+    userAvatar.textContent = initialsFor(user.email);
+    currentUserName.textContent = user.email;
     currentUserRole.textContent = "EMPLOYEE";
     currentUserDept.textContent = dept.toUpperCase();
     currentUserDept.className = `badge badge-dept-${dept}`;
-    docsSubtitle.textContent = `Showing company-wide documents and ${dept.toUpperCase()} department records.`;
+    chatSubtitle.textContent =
+      `Answers are grounded strictly in company-wide and ${dept.toUpperCase()} documents. Each question is independent.`;
 
     setHidden(appView, false);
-    await loadDocuments();
+    questionInput.focus();
   } catch {
     window.location.replace("./employee.html");
   }

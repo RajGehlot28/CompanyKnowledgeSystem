@@ -11,7 +11,7 @@ Metadata resolution order:
     2. Folder path defaults:
        - admin_only/...         -> department=executive, sensitivity=confidential, allowed_roles=["admin"]
        - all/<dept>/...         -> department=<dept>, sensitivity=internal, allowed_roles=["admin", <dept>]
-       - all/...                -> department=general, sensitivity=internal, allowed_roles=["admin", "all"]
+       - all/...                -> department=operations, sensitivity=internal, allowed_roles=["admin", "all"]
 """
 
 import argparse
@@ -31,7 +31,15 @@ from app.qdrant_store import QdrantStore
 logger = get_logger("ingest")
 
 DEFAULT_DOCS_DIR = Path(__file__).resolve().parent / "company_docs"
-_KNOWN_DEPARTMENTS = {"hr", "sales", "legal"}
+_KNOWN_DEPARTMENTS = {
+    "hr",
+    "sales",
+    "legal",
+    "finance",
+    "engineering",
+    "marketing",
+    "operations",
+}
 
 
 @dataclass
@@ -65,7 +73,7 @@ def _infer_metadata(
     entry = manifest.get(rel_posix) or manifest.get(file_path.name)
     if isinstance(entry, dict):
         roles = entry.get("allowed_roles")
-        dept = str(entry.get("department", "general"))
+        dept = str(entry.get("department", "operations"))
         sens = str(entry.get("sensitivity", "internal"))
         level = "admin_only" if roles == ["admin"] else "all"
         return level, dept, sens, roles
@@ -83,10 +91,10 @@ def _infer_metadata(
                 return "all", folder, "internal", ["admin", folder]
             if "legal" in folder:
                 return "all", "legal", "internal", ["admin", "legal"]
-        return "all", "general", "internal", ["admin", "all"]
+        return "all", "operations", "internal", ["admin", "all"]
 
     fallback_roles = ["admin"] if default_access_level == "admin_only" else ["admin", "all"]
-    return default_access_level, "general", "internal", fallback_roles
+    return default_access_level, "operations", "internal", fallback_roles
 
 
 def discover_files(root_dir: Path) -> tuple[list[Path], int]:

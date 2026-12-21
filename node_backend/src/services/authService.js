@@ -7,11 +7,22 @@ const {
   hashSessionToken,
 } = require("./passwordService");
 
-const USERNAME_RE = /^[A-Za-z0-9._-]+$/;
-const EMPLOYEE_DEPARTMENTS = new Set(["general", "hr", "sales", "legal"]);
-const DOCUMENT_DEPARTMENTS = new Set(["general", "hr", "sales", "legal", "executive"]);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMPLOYEE_DEPARTMENTS = new Set([
+  "hr",
+  "sales",
+  "legal",
+  "finance",
+  "engineering",
+  "marketing",
+  "operations",
+]);
+const DOCUMENT_DEPARTMENTS = new Set([
+  ...EMPLOYEE_DEPARTMENTS,
+  "executive",
+]);
 const SENSITIVITIES = new Set(["public", "internal", "confidential"]);
-const VALID_ACL_TAGS = new Set(["admin", "all", "general", "hr", "sales", "legal"]);
+const VALID_ACL_TAGS = new Set([...EMPLOYEE_DEPARTMENTS, "admin", "all"]);
 
 class AuthError extends Error {
   constructor(message, statusCode = 400) {
@@ -20,19 +31,23 @@ class AuthError extends Error {
   }
 }
 
+function normalizeEmail(rawEmail) {
+  return String(rawEmail || "").trim().toLowerCase();
+}
+
 function computeEffectiveAllowedRoles(role, department) {
   if (role === "admin") {
     return ["admin"];
   }
-  const dept = EMPLOYEE_DEPARTMENTS.has(department) ? department : "general";
-  return dept === "general" ? ["all", "general"] : ["all", dept];
+  const dept = EMPLOYEE_DEPARTMENTS.has(department) ? department : "operations";
+  return ["all", dept];
 }
 
 function formatUser(user) {
-  const department = user.department || "general";
+  const department = EMPLOYEE_DEPARTMENTS.has(user.department) ? user.department : "operations";
   return {
     id: user.id,
-    username: user.username,
+    email: user.email,
     role: user.role,
     department,
     allowed_roles: computeEffectiveAllowedRoles(user.role, department),
@@ -57,40 +72,40 @@ class AuthService {
     };
   }
 
-  async signupEmployee(username, password, department = "general") {
-    const cleanUsername = String(username || "").trim();
-    if (cleanUsername.length < 3 || cleanUsername.length > 50 || !USERNAME_RE.test(cleanUsername)) {
-      throw new AuthError(
-        "Username must be 3-50 characters and contain only letters, numbers, '.', '_', or '-'.",
-        400
-      );
+  async signupEmployee(rawEmail, password, department) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      throw new AuthError("Please enter a valid email address.", 400);
     }
     if (typeof password !== "string" || password.length < 8 || password.length > 128) {
       throw new AuthError("Password must be between 8 and 128 characters.", 400);
     }
 
-    const cleanDept = String(department || "general").trim().toLowerCase();
+    const cleanDept = String(department || "").trim().toLowerCase();
     if (!EMPLOYEE_DEPARTMENTS.has(cleanDept)) {
-      throw new AuthError("Please select a valid department (general, hr, sales, or legal).", 400);
+      throw new AuthError(
+        "Please select a valid department (hr, sales, legal, finance, engineering, marketing, or operations).",
+        400
+      );
     }
 
-    const existing = await this.database.findUserByUsername(cleanUsername);
+    const existing = await this.database.findUserByEmail(email);
     if (existing) {
-      throw new AuthError("An account with that username already exists.", 409);
+      throw new AuthError("An account with that email already exists.", 409);
     }
 
     let user;
     try {
       // Public signup always assigns the 'user' (employee) role — never admin
       user = await this.database.createUser(
-        cleanUsername,
+        email,
         hashPassword(password),
         "user",
         cleanDept
       );
     } catch (err) {
       if (err && err.code === "23505") {
-        throw new AuthError("An account with that username already exists.", 409);
+        throw new AuthError("An account with that email already exists.", 409);
       }
       throw err;
     }
@@ -98,13 +113,13 @@ class AuthService {
     return this._issueSession(user);
   }
 
-  async login(username, password, portal = null) {
-    const cleanUsername = String(username || "").trim();
-    if (!cleanUsername || typeof password !== "string" || password.length === 0) {
+  async login(rawEmail, password, portal = null) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || typeof password !== "string" || password.length === 0) {
       return null;
     }
 
-    const user = await this.database.findUserByUsername(cleanUsername);
+    const user = await this.database.findUserByEmail(email);
     if (!user) {
       return null;
     }
@@ -146,7 +161,6 @@ class AuthService {
       return null;
     }
 
-    // Fetch authoritative user role and department directly from PostgreSQL using user_id
     const user = await this.database.findUserById(session.user_id);
     if (!user) {
       await this.database.deleteSession(tokenHash);

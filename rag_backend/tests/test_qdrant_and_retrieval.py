@@ -23,7 +23,7 @@ def test_insert_retrieve_department_acl_update_and_delete(test_settings, fake_em
             public_doc = await ingestion.ingest_file(
                 "remote_policy.txt",
                 b"Remote work policy allows employees two remote work days per week.",
-                department="general",
+                department="operations",
                 sensitivity="internal",
                 allowed_roles=["admin", "all"],
             )

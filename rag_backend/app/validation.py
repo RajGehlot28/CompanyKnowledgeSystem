@@ -115,8 +115,8 @@ def validate_upload(raw_filename: str | None, data: bytes, max_bytes: int) -> tu
 
 def validate_department(department: str | None) -> str:
     """Validate document department metadata."""
-    normalized = (department or "general").strip().lower()
-    if normalized not in VALID_DEPARTMENTS:
+    normalized = (department or "").strip().lower()
+    if not normalized or normalized not in VALID_DEPARTMENTS:
         allowed = ", ".join(sorted(VALID_DEPARTMENTS))
         raise ValidationError(f"Invalid department '{normalized}'. Allowed: {allowed}.")
     return normalized

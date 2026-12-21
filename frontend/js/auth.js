@@ -7,13 +7,13 @@ const showLoginTab = document.getElementById("showLoginTab");
 const showSignupTab = document.getElementById("showSignupTab");
 
 const loginForm = document.getElementById("loginForm");
-const loginUsername = document.getElementById("loginUsername");
+const loginEmail = document.getElementById("loginEmail");
 const loginPassword = document.getElementById("loginPassword");
 const loginBtn = document.getElementById("loginBtn");
 const loginError = document.getElementById("loginError");
 
 const signupForm = document.getElementById("signupForm");
-const signupUsername = document.getElementById("signupUsername");
+const signupEmail = document.getElementById("signupEmail");
 const signupDepartment = document.getElementById("signupDepartment");
 const signupPassword = document.getElementById("signupPassword");
 const signupConfirmPassword = document.getElementById("signupConfirmPassword");
@@ -60,7 +60,7 @@ function switchMode(mode) {
       : "Sign in to ask grounded questions over your department documents.";
   }
 
-  (isSignup ? signupUsername : loginUsername).focus();
+  (isSignup ? signupEmail : loginEmail).focus();
 }
 
 if (showLoginTab && showSignupTab) {
@@ -74,7 +74,7 @@ loginForm.addEventListener("submit", async (event) => {
   loginBtn.disabled = true;
 
   try {
-    const data = await window.Api.login(loginUsername.value.trim(), loginPassword.value, portal);
+    const data = await window.Api.login(loginEmail.value.trim(), loginPassword.value, portal);
     loginPassword.value = "";
     window.location.replace(dashboardForRole(data.user.role));
   } catch (err) {
@@ -89,8 +89,8 @@ if (signupForm) {
     event.preventDefault();
     clearError(signupError);
 
-    const username = signupUsername.value.trim();
-    const department = signupDepartment ? signupDepartment.value : "general";
+    const email = signupEmail.value.trim();
+    const department = signupDepartment ? signupDepartment.value : "hr";
     const password = signupPassword.value;
     const confirmPassword = signupConfirmPassword.value;
 
@@ -101,7 +101,7 @@ if (signupForm) {
 
     signupBtn.disabled = true;
     try {
-      const data = await window.Api.signup(username, password, department);
+      const data = await window.Api.signup(email, password, department);
       signupPassword.value = "";
       signupConfirmPassword.value = "";
       window.location.replace(dashboardForRole(data.user.role));
@@ -118,7 +118,7 @@ async function redirectIfAuthenticated() {
     const data = await window.Api.getCurrentUser();
     window.location.replace(dashboardForRole(data.user.role));
   } catch {
-    loginUsername.focus();
+    loginEmail.focus();
   }
 }
 

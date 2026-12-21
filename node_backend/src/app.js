@@ -13,6 +13,7 @@ const { createAuthRouter } = require("./routes/authRoutes");
 const { createDocumentRouter } = require("./routes/documentRoutes");
 const { createQueryRouter } = require("./routes/queryRoutes");
 const { createUserRouter } = require("./routes/userRoutes");
+const { createEvalRouter } = require("./routes/evalRoutes");
 
 function createApp({ config, database, ragClient }) {
   const app = express();
@@ -67,6 +68,7 @@ function createApp({ config, database, ragClient }) {
     createDocumentRouter({ authService, database, ragClient, config, requireAuth, requireRole })
   );
   app.use("/api/users", createUserRouter({ database, requireAuth, requireRole }));
+  app.use("/api/eval", createEvalRouter({ authService, ragClient, requireAuth, requireRole }));
   app.use("/api", createQueryRouter({ authService, ragClient, requireAuth }));
 
   // Return JSON 404 for unknown API endpoints

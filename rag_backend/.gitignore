@@ -33,6 +33,9 @@ company_docs/**/*
 !company_docs/admin_only/.gitkeep
 *.zip
 
+# Local evaluation run outputs
+eval/results/
+
 # Logs & OS
 *.log
 .DS_Store

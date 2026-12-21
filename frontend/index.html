@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Employee Dashboard — Enterprise Knowledge Platform</title>
+  <title>Knowledge Assistant — Enterprise Knowledge Platform</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
         <div class="brand-mark" aria-hidden="true">EK</div>
         <div>
           <div class="topbar-title">Enterprise Knowledge Platform</div>
-          <div class="topbar-subtitle">Employee Workspace · Document-Grounded Q&amp;A</div>
+          <div class="topbar-subtitle">Employee Assistant · Document-Grounded Q&amp;A</div>
         </div>
       </div>
 
@@ -24,55 +24,18 @@
           <span class="xsmall muted">Authenticated session</span>
         </div>
         <span id="currentUserRole" class="badge badge-user">USER</span>
-        <span id="currentUserDept" class="badge badge-dept-general">GENERAL</span>
+        <span id="currentUserDept" class="badge badge-dept-operations">OPERATIONS</span>
         <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm">Logout</button>
       </div>
     </header>
 
-    <main class="employee-main">
-      <!-- Left: Authorized Documents (Read-Only) -->
-      <section class="card" aria-labelledby="docsHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="docsHeading">Authorized Documents</h2>
-            <p id="docsSubtitle" class="muted small">Showing documents authorized for your department.</p>
-          </div>
-          <div class="toolbar">
-            <input id="docSearchInput" type="search" class="search-input" placeholder="Search filename or department..." />
-            <button id="refreshDocsBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
-          </div>
-        </div>
-
-        <div class="info-note">
-          Read-only access. Only documents authorized for company-wide view or your department are displayed and searched.
-        </div>
-
-        <div id="docsError" class="alert alert-error hidden" role="alert"></div>
-        <div id="docsLoading" class="loading-row hidden"><span class="spinner"></span>Loading authorized documents...</div>
-        <div id="docsEmpty" class="empty-state hidden">No documents are currently authorized for your department.</div>
-
-        <div id="docsTableWrapper" class="table-wrapper hidden">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Document</th>
-                <th>Department</th>
-                <th>Sensitivity</th>
-                <th>Type</th>
-                <th>Chunks</th>
-              </tr>
-            </thead>
-            <tbody id="docsTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Right: Independent Stateless Q&A -->
-      <section class="card" aria-labelledby="qaHeading">
+    <!-- Chat-only workspace for employees -->
+    <main class="employee-chat-main">
+      <section class="card chat-card" aria-labelledby="qaHeading">
         <div class="card-header">
           <div>
             <h2 id="qaHeading">Ask Knowledge Assistant</h2>
-            <p class="muted small">Each question is answered independently with no conversation history.</p>
+            <p id="chatSubtitle" class="muted small">Answers are grounded strictly in documents authorized for your department. Each question is independent.</p>
           </div>
         </div>
 
