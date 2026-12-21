@@ -17,6 +17,16 @@ function createFakePostgresDb(seedUsers = []) {
   const users = new Map();
   const sessions = new Map();
   const documents = new Map();
+  const departments = new Map([
+    ["hr", { name: "hr", display_name: "HR", is_document_only: false, created_at: new Date().toISOString() }],
+    ["sales", { name: "sales", display_name: "Sales", is_document_only: false, created_at: new Date().toISOString() }],
+    ["legal", { name: "legal", display_name: "Legal", is_document_only: false, created_at: new Date().toISOString() }],
+    ["finance", { name: "finance", display_name: "Finance", is_document_only: false, created_at: new Date().toISOString() }],
+    ["engineering", { name: "engineering", display_name: "Engineering", is_document_only: false, created_at: new Date().toISOString() }],
+    ["marketing", { name: "marketing", display_name: "Marketing", is_document_only: false, created_at: new Date().toISOString() }],
+    ["operations", { name: "operations", display_name: "Operations", is_document_only: false, created_at: new Date().toISOString() }],
+    ["executive", { name: "executive", display_name: "Executive", is_document_only: true, created_at: new Date().toISOString() }],
+  ]);
   let nextId = 1;
 
   for (const u of seedUsers) {
@@ -64,6 +74,58 @@ function createFakePostgresDb(seedUsers = []) {
       u.department = department;
       return { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
     },
+    async updateUserByAdmin(userId, { email, passwordHash, department }) {
+      const u = users.get(userId);
+      if (!u) return null;
+      if (email !== undefined) {
+        const norm = email.toLowerCase();
+        for (const other of users.values()) {
+          if (other.id !== userId && other.email.toLowerCase() === norm) {
+            const dupErr = new Error("duplicate key");
+            dupErr.code = "23505";
+            throw dupErr;
+          }
+        }
+        u.email = norm;
+      }
+      if (passwordHash !== undefined) u.password_hash = passwordHash;
+      if (department !== undefined) u.department = department;
+      return { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
+    },
+    async deleteUserSessions(userId) {
+      for (const [hash, s] of sessions.entries()) {
+        if (s.user_id === userId) sessions.delete(hash);
+      }
+    },
+    async listDepartments() {
+      return Array.from(departments.values()).map((d) => ({
+        ...d,
+        user_count: Array.from(users.values()).filter((u) => u.department === d.name).length,
+        document_count: Array.from(documents.values()).filter((doc) => doc.department === d.name).length,
+      }));
+    },
+    async hasDepartment(name, { allowDocumentOnly = false } = {}) {
+      const d = departments.get(String(name || "").toLowerCase());
+      if (!d) return false;
+      return allowDocumentOnly ? true : !d.is_document_only;
+    },
+    async createDepartment(name, displayName, isDocumentOnly = false) {
+      if (departments.has(name)) {
+        const dupErr = new Error("duplicate key");
+        dupErr.code = "23505";
+        throw dupErr;
+      }
+      const row = {
+        name,
+        display_name: displayName,
+        is_document_only: Boolean(isDocumentOnly),
+        created_at: new Date().toISOString(),
+        user_count: 0,
+        document_count: 0,
+      };
+      departments.set(name, row);
+      return row;
+    },
     async createUser(email, passwordHash, role, department = "operations") {
       const normalized = email.toLowerCase();
       for (const u of users.values()) {
@@ -107,7 +169,6 @@ function createFakePostgresDb(seedUsers = []) {
         filename: doc.filename,
         file_type: doc.file_type,
         department: doc.department,
-        sensitivity: doc.sensitivity,
         allowed_roles: [...doc.allowed_roles],
         chunk_count: doc.chunk_count,
         uploaded_by: uploadedBy,
@@ -122,11 +183,10 @@ function createFakePostgresDb(seedUsers = []) {
       const set = new Set(allowedRoles);
       return list.filter((d) => d.allowed_roles.some((r) => set.has(r)));
     },
-    async updateDocumentMetadata(documentId, { department, sensitivity, allowedRoles }) {
+    async updateDocumentMetadata(documentId, { department, allowedRoles }) {
       const doc = documents.get(documentId);
       if (!doc) return null;
       doc.department = department;
-      doc.sensitivity = sensitivity;
       doc.allowed_roles = [...allowedRoles];
       return { ...doc };
     },
@@ -282,7 +342,6 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
               filename: f.originalname,
               file_type: "txt",
               department: metadata.department,
-              sensitivity: metadata.sensitivity,
               allowed_roles: metadata.allowedRoles,
               chunk_count: 1,
             },
@@ -361,6 +420,107 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     assert.equal(badDept.status, 400);
   });
 
+  it("lets admins add departments, create users, edit email/password (revoking old session), and use new dept in ACLs", async () => {
+    const adminLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "admin@mail.com", password: "admin@123", portal: "admin" },
+    });
+    const adminCookie = extractCookiePair(adminLogin.headers["set-cookie"]);
+
+    // Add new department "Customer Success" -> slug "customer_success"
+    const deptRes = await request(server, {
+      method: "POST",
+      path: "/api/departments",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { name: "Customer Success" },
+    });
+    assert.equal(deptRes.status, 201);
+    assert.equal(deptRes.body.department.name, "customer_success");
+
+    // Non-admin cannot add departments
+    const hrLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const hrCookie = extractCookiePair(hrLogin.headers["set-cookie"]);
+    assert.equal(
+      (await request(server, {
+        method: "POST",
+        path: "/api/departments",
+        headers: { "Content-Type": "application/json", Cookie: hrCookie },
+        body: { name: "Security" },
+      })).status,
+      403
+    );
+
+    // Public list includes the new department
+    const listDepts = await request(server, { method: "GET", path: "/api/departments" });
+    assert.equal(listDepts.status, 200);
+    assert.ok(listDepts.body.departments.some((d) => d.name === "customer_success"));
+
+    // Create a new user assigned to customer_success
+    const createRes = await request(server, {
+      method: "POST",
+      path: "/api/users",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { email: "cs1@mail.com", password: "InitialPassword!1", role: "user", department: "customer_success" },
+    });
+    assert.equal(createRes.status, 201);
+    assert.equal(createRes.body.user.password_hash, undefined);
+    const csUserId = createRes.body.user.id;
+
+    // Login as new user
+    const csLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "cs1@mail.com", password: "InitialPassword!1", portal: "employee" },
+    });
+    assert.equal(csLogin.status, 200);
+    const oldCsCookie = extractCookiePair(csLogin.headers["set-cookie"]);
+
+    // Admin edits user email + password -> old session is immediately revoked
+    const editRes = await request(server, {
+      method: "PATCH",
+      path: `/api/users/${csUserId}`,
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { email: "cs_lead@mail.com", password: "UpdatedPassword!2", department: "customer_success" },
+    });
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.body.user.email, "cs_lead@mail.com");
+    assert.equal(
+      (await request(server, { method: "GET", path: "/api/auth/me", headers: { Cookie: oldCsCookie } })).status,
+      401
+    );
+
+    // Login succeeds with updated email & password
+    const newCsLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "cs_lead@mail.com", password: "UpdatedPassword!2", portal: "employee" },
+    });
+    assert.equal(newCsLogin.status, 200);
+
+    // New department is immediately accepted in document ACL PATCH
+    await database.upsertDocument(
+      { document_id: "doc-cs", filename: "cs.txt", file_type: "txt", department: "operations", allowed_roles: ["admin", "all"], chunk_count: 1 },
+      1
+    );
+    const aclRes = await request(server, {
+      method: "PATCH",
+      path: "/api/documents/doc-cs",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { department: "customer_success", allowed_roles: ["admin", "customer_success"] },
+    });
+    assert.equal(aclRes.status, 200);
+    assert.ok(aclRes.body.document.allowed_roles.includes("customer_success"));
+  });
+
   it("isolates documents by department ACL and syncs live PATCH updates", async () => {
     await database.upsertDocument(
       {
@@ -368,7 +528,6 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
         filename: "sales.txt",
         file_type: "txt",
         department: "sales",
-        sensitivity: "internal",
         allowed_roles: ["admin", "sales"],
         chunk_count: 2,
       },
@@ -417,7 +576,7 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
         method: "PATCH",
         path: "/api/documents/doc-sales",
         headers: { "Content-Type": "application/json", Cookie: hrCookie },
-        body: { department: "sales", sensitivity: "internal", allowed_roles: ["admin", "all"] },
+        body: { department: "sales", allowed_roles: ["admin", "all"] },
       })).status,
       403
     );
@@ -426,7 +585,7 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       method: "PATCH",
       path: "/api/documents/doc-sales",
       headers: { "Content-Type": "application/json", Cookie: adminCookie },
-      body: { department: "sales", sensitivity: "internal", allowed_roles: ["admin", "hr", "sales"] },
+      body: { department: "sales", allowed_roles: ["admin", "hr", "sales"] },
     });
     assert.equal(patchRes.status, 200);
     assert.equal(ragCalls[1].action, "patch");
@@ -495,7 +654,7 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       ["/admin.html", /Administrator Sign In/],
       ["/index.html", /Employee Assistant/],
       ["/admin-dashboard.html", /Admin Console/],
-      ["/eval.html", /Golden Dataset Testing/],
+      ["/eval.html", /Golden Dataset Review Workbench/],
     ]) {
       const page = await request(server, { method: "GET", path: route });
       assert.equal(page.status, 200);

@@ -12,7 +12,6 @@ from app.validation import (
     sanitize_filename,
     validate_caller_match_roles,
     validate_department,
-    validate_sensitivity,
     validate_upload,
 )
 
@@ -57,6 +56,10 @@ def test_resolve_allowed_roles_and_acl_tags():
     assert validate_caller_match_roles("admin", None) == ["admin"]
     assert validate_caller_match_roles("user", "all,engineering") == ["all", "engineering"]
 
+    assert validate_department("customer_success") == "customer_success"
+    assert normalize_allowed_roles('["admin", "customer_success"]') == ["admin", "customer_success"]
+    assert validate_caller_match_roles("user", "all,customer_success") == ["all", "customer_success"]
+
     with pytest.raises(ValidationError):
         resolve_allowed_roles("superadmin")
     with pytest.raises(ValidationError):
@@ -64,7 +67,7 @@ def test_resolve_allowed_roles_and_acl_tags():
     with pytest.raises(ValidationError):
         validate_department("general")
     with pytest.raises(ValidationError):
-        validate_sensitivity("secret")
+        validate_department("bad dept!")
 
 
 def test_logger_redacts_secret_values():

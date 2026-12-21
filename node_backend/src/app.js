@@ -13,6 +13,7 @@ const { createAuthRouter } = require("./routes/authRoutes");
 const { createDocumentRouter } = require("./routes/documentRoutes");
 const { createQueryRouter } = require("./routes/queryRoutes");
 const { createUserRouter } = require("./routes/userRoutes");
+const { createDepartmentRouter } = require("./routes/departmentRoutes");
 const { createEvalRouter } = require("./routes/evalRoutes");
 
 function createApp({ config, database, ragClient }) {
@@ -67,7 +68,11 @@ function createApp({ config, database, ragClient }) {
     "/api/documents",
     createDocumentRouter({ authService, database, ragClient, config, requireAuth, requireRole })
   );
-  app.use("/api/users", createUserRouter({ database, requireAuth, requireRole }));
+  app.use("/api/users", createUserRouter({ authService, database, requireAuth, requireRole }));
+  app.use(
+    "/api/departments",
+    createDepartmentRouter({ authService, config, database, requireAuth, requireRole })
+  );
   app.use("/api/eval", createEvalRouter({ authService, ragClient, requireAuth, requireRole }));
   app.use("/api", createQueryRouter({ authService, ragClient, requireAuth }));
 

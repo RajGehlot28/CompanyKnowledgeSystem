@@ -32,7 +32,6 @@ def test_ingest_directory_acl_manifest_and_once_only(
             {
                 "handbook.txt": {
                     "department": "hr",
-                    "sensitivity": "internal",
                     "allowed_roles": ["admin", "all"],
                 }
             }

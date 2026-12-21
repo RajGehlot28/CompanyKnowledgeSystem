@@ -122,4 +122,29 @@ async function redirectIfAuthenticated() {
   }
 }
 
+async function loadSignupDepartments() {
+  if (!signupDepartment) return;
+  try {
+    const data = await window.Api.listDepartments();
+    const depts = (Array.isArray(data.departments) ? data.departments : []).filter(
+      (d) => !d.is_document_only
+    );
+    if (depts.length === 0) return;
+    const prev = signupDepartment.value;
+    signupDepartment.replaceChildren();
+    for (const d of depts) {
+      const opt = document.createElement("option");
+      opt.value = d.name;
+      opt.textContent = d.display_name || d.name.toUpperCase();
+      signupDepartment.appendChild(opt);
+    }
+    if (depts.some((d) => d.name === prev)) {
+      signupDepartment.value = prev;
+    }
+  } catch {
+    // Keep built-in fallback <option> list if backend is temporarily unreachable
+  }
+}
+
+loadSignupDepartments();
 redirectIfAuthenticated();

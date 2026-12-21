@@ -14,7 +14,6 @@ from app.text_extractor import extract_text
 from app.validation import (
     resolve_allowed_roles,
     validate_department,
-    validate_sensitivity,
     validate_upload,
 )
 
@@ -28,7 +27,6 @@ def metadata_to_schema(meta: DocumentMetadata) -> DocumentInfo:
         file_type=meta.file_type,
         upload_timestamp=meta.upload_timestamp,
         department=meta.department,  # type: ignore[arg-type]
-        sensitivity=meta.sensitivity,  # type: ignore[arg-type]
         allowed_roles=meta.allowed_roles,
         access_level=meta.access_level,  # type: ignore[arg-type]
         chunk_count=meta.chunk_count,
@@ -55,7 +53,6 @@ class IngestionService:
         data: bytes,
         access_level: str = "all",
         department: str = "operations",
-        sensitivity: str = "internal",
         allowed_roles: str | list[str] | None = None,
     ) -> DocumentInfo:
         """Ingest one uploaded file with ACL metadata and return stored info."""
@@ -66,7 +63,6 @@ class IngestionService:
             max_bytes=self.settings.max_file_size_bytes,
         )
         clean_department = validate_department(department)
-        clean_sensitivity = validate_sensitivity(sensitivity)
         normalized_level, normalized_roles = resolve_allowed_roles(
             access_level=access_level,
             raw_allowed_roles=allowed_roles,
@@ -103,7 +99,6 @@ class IngestionService:
             upload_timestamp=datetime.now(timezone.utc).isoformat(),
             content_hash=content_hash,
             department=clean_department,
-            sensitivity=clean_sensitivity,
             allowed_roles=normalized_roles,
             access_level=normalized_level,
             chunk_count=len(chunks),
@@ -116,7 +111,6 @@ class IngestionService:
         files: list[tuple[str | None, bytes]],
         access_level: str = "all",
         department: str = "operations",
-        sensitivity: str = "internal",
         allowed_roles: str | list[str] | None = None,
     ) -> UploadResponse:
         """Process multiple uploaded files independently and summarize outcomes."""
@@ -133,7 +127,6 @@ class IngestionService:
                     data,
                     access_level=access_level,
                     department=department,
-                    sensitivity=sensitivity,
                     allowed_roles=allowed_roles,
                 )
                 uploaded_count += 1

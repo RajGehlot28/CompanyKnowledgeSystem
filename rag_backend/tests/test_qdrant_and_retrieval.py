@@ -24,21 +24,18 @@ def test_insert_retrieve_department_acl_update_and_delete(test_settings, fake_em
                 "remote_policy.txt",
                 b"Remote work policy allows employees two remote work days per week.",
                 department="operations",
-                sensitivity="internal",
                 allowed_roles=["admin", "all"],
             )
             sales_doc = await ingestion.ingest_file(
                 "sales_pricing.txt",
                 b"Onboarding bonus health insurance sales details.",
                 department="sales",
-                sensitivity="internal",
                 allowed_roles=["admin", "sales"],
             )
             admin_doc = await ingestion.ingest_file(
                 "executive_payroll.txt",
                 b"Confidential executive payroll bonus policy details for leadership.",
                 department="executive",
-                sensitivity="confidential",
                 allowed_roles=["admin"],
             )
 
@@ -78,7 +75,6 @@ def test_insert_retrieve_department_acl_update_and_delete(test_settings, fake_em
             updated = await store.update_document_metadata(
                 document_id=sales_doc.document_id,
                 department="sales",
-                sensitivity="internal",
                 allowed_roles=["admin", "hr", "sales"],
             )
             assert updated is not None

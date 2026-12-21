@@ -5,7 +5,7 @@ import asyncio
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
 from app.ingestion_service import IngestionService
 from app.qdrant_store import SearchHit
-from app.rag_pipeline import RAGPipeline, build_citations
+from app.rag_pipeline import RAGPipeline, _clean_answer_formatting, build_citations
 from app.retriever import VectorRetriever
 from tests.conftest import RecordingLLMProvider, make_memory_store
 
@@ -82,7 +82,6 @@ def test_pipeline_insufficient_context_when_no_hits_or_llm_abstains(
                 "payroll.txt",
                 b"Confidential executive payroll bonus details.",
                 department="executive",
-                sensitivity="confidential",
                 allowed_roles=["admin"],
             )
 
@@ -105,3 +104,22 @@ def test_pipeline_insufficient_context_when_no_hits_or_llm_abstains(
             await store.close()
 
     asyncio.run(scenario())
+
+
+def test_clean_answer_formatting_strips_markdown_asterisks():
+    raw = (
+        "Based on the provided document:\n\n"
+        "* **Who to notify and when:** Notify before 10:00 AM [employee_handbook.pdf].\n"
+        "* *Doctor's note:* Required after `3` consecutive sick days.\n"
+        "### Extra\n"
+        "Formula example: 2 * 3 = 6"
+    )
+    cleaned = _clean_answer_formatting(raw)
+    assert "**" not in cleaned
+    assert "\n* " not in cleaned
+    assert not cleaned.startswith("* ")
+    assert "`" not in cleaned
+    assert "###" not in cleaned
+    assert "- Who to notify and when: Notify before 10:00 AM [employee_handbook.pdf]." in cleaned
+    assert "- Doctor's note: Required after 3 consecutive sick days." in cleaned
+    assert "2 * 3 = 6" in cleaned

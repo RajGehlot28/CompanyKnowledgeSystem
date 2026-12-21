@@ -124,7 +124,6 @@ window.Api = {
   uploadDocuments(files, metadata) {
     const formData = new FormData();
     formData.append("department", metadata.department);
-    formData.append("sensitivity", metadata.sensitivity);
     formData.append("allowed_roles", JSON.stringify(metadata.allowed_roles));
     for (const file of files) {
       formData.append("files", file);
@@ -163,15 +162,47 @@ window.Api = {
     return apiRequest("/api/users", { method: "GET" }, "Loading users...");
   },
 
-  updateUserDepartment(userId, department) {
+  createUser(payload) {
+    return apiRequest(
+      "/api/users",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      "Creating user account..."
+    );
+  },
+
+  updateUser(userId, payload) {
     return apiRequest(
       `/api/users/${encodeURIComponent(userId)}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ department }),
+        body: JSON.stringify(payload),
       },
-      "Updating department..."
+      "Saving user changes..."
+    );
+  },
+
+  updateUserDepartment(userId, department) {
+    return this.updateUser(userId, { department });
+  },
+
+  listDepartments() {
+    return apiRequest("/api/departments", { method: "GET" }, "Loading departments...", true);
+  },
+
+  createDepartment(name) {
+    return apiRequest(
+      "/api/departments",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      },
+      "Adding department..."
     );
   },
 
@@ -212,7 +243,7 @@ window.Api = {
     );
   },
 
-  remarkEvalItem(runId, itemId, humanScore, humanNote) {
+  remarkEvalItem(runId, itemId, humanScore, humanNote, silent = false) {
     return apiRequest(
       `/api/eval/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`,
       {
@@ -220,7 +251,8 @@ window.Api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ human_score: humanScore, human_note: humanNote }),
       },
-      "Saving review score..."
+      "Saving review score...",
+      silent
     );
   },
 };

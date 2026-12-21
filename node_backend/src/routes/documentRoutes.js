@@ -3,16 +3,12 @@
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
-const {
-  DOCUMENT_DEPARTMENTS,
-  SENSITIVITIES,
-  VALID_ACL_TAGS,
-} = require("../services/authService");
+const { DEPT_SLUG_RE, RESERVED_DEPARTMENTS } = require("../services/authService");
 
 const ALLOWED_EXTENSIONS = new Set([".pdf", ".docx", ".txt"]);
 const DOC_ID_RE = /^[A-Za-z0-9-]{1,100}$/;
 
-function parseAllowedRoles(raw) {
+async function parseAllowedRoles(raw, database) {
   let list = [];
   if (Array.isArray(raw)) {
     list = raw;
@@ -41,29 +37,33 @@ function parseAllowedRoles(raw) {
   for (const item of list) {
     const tag = String(item || "").trim().toLowerCase();
     if (!tag) continue;
-    if (!VALID_ACL_TAGS.has(tag)) return null;
+    if (tag === "admin" || tag === "all") {
+      normalized.add(tag);
+      continue;
+    }
+    if (!DEPT_SLUG_RE.test(tag) || RESERVED_DEPARTMENTS.has(tag) || tag === "executive") {
+      return null;
+    }
+    const exists = await database.hasDepartment(tag, { allowDocumentOnly: false });
+    if (!exists) return null;
     normalized.add(tag);
   }
   return Array.from(normalized).sort();
 }
 
-function validateMetadataInput(body = {}) {
+async function validateMetadataInput(body = {}, database) {
   const department = String(body.department || "operations").trim().toLowerCase();
-  if (!DOCUMENT_DEPARTMENTS.has(department)) {
+  const validDept = await database.hasDepartment(department, { allowDocumentOnly: true });
+  if (!validDept) {
     return { error: "Invalid department." };
   }
 
-  const sensitivity = String(body.sensitivity || "internal").trim().toLowerCase();
-  if (!SENSITIVITIES.has(sensitivity)) {
-    return { error: "Invalid sensitivity level." };
-  }
-
-  const allowedRoles = parseAllowedRoles(body.allowed_roles);
+  const allowedRoles = await parseAllowedRoles(body.allowed_roles, database);
   if (!allowedRoles) {
     return { error: "Invalid allowed_roles values." };
   }
 
-  return { department, sensitivity, allowedRoles };
+  return { department, allowedRoles };
 }
 
 function createDocumentRouter({ authService, database, ragClient, config, requireAuth, requireRole }) {
@@ -112,7 +112,7 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
           return res.status(400).json({ error: "Please select at least one file to upload." });
         }
 
-        const meta = validateMetadataInput(req.body || {});
+        const meta = await validateMetadataInput(req.body || {}, database);
         if (meta.error) {
           return res.status(400).json({ error: meta.error });
         }
@@ -142,7 +142,7 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
         return res.status(400).json({ error: "Invalid document ID." });
       }
 
-      const meta = validateMetadataInput(req.body || {});
+      const meta = await validateMetadataInput(req.body || {}, database);
       if (meta.error) {
         return res.status(400).json({ error: meta.error });
       }

@@ -88,11 +88,9 @@ class RagClient {
   async uploadDocuments(files, metadata, role) {
     const formData = new FormData();
     const department = metadata.department || "operations";
-    const sensitivity = metadata.sensitivity || "internal";
     const allowedRoles = Array.isArray(metadata.allowedRoles) ? metadata.allowedRoles : ["admin"];
 
     formData.append("department", department);
-    formData.append("sensitivity", sensitivity);
     formData.append("allowed_roles", JSON.stringify(allowedRoles));
     formData.append("access_level", allowedRoles.includes("all") ? "all" : "admin_only");
 
@@ -117,7 +115,6 @@ class RagClient {
       headers: this._headers(role, null, { "Content-Type": "application/json" }),
       body: JSON.stringify({
         department: metadata.department,
-        sensitivity: metadata.sensitivity,
         allowed_roles: metadata.allowedRoles,
       }),
     });

@@ -8,6 +8,18 @@ const {
 } = require("./passwordService");
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEPT_SLUG_RE = /^[a-z][a-z0-9_]{1,30}$/;
+const RESERVED_DEPARTMENTS = new Set([
+  "admin",
+  "all",
+  "general",
+  "user",
+  "public",
+  "internal",
+  "confidential",
+  "system",
+  "none",
+]);
 const EMPLOYEE_DEPARTMENTS = new Set([
   "hr",
   "sales",
@@ -21,8 +33,25 @@ const DOCUMENT_DEPARTMENTS = new Set([
   ...EMPLOYEE_DEPARTMENTS,
   "executive",
 ]);
-const SENSITIVITIES = new Set(["public", "internal", "confidential"]);
 const VALID_ACL_TAGS = new Set([...EMPLOYEE_DEPARTMENTS, "admin", "all"]);
+
+function normalizeDepartmentInput(rawName) {
+  const display = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (display.length < 2 || display.length > 40) {
+    throw new AuthError("Department name must be between 2 and 40 characters.", 400);
+  }
+  const slug = display
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!DEPT_SLUG_RE.test(slug) || RESERVED_DEPARTMENTS.has(slug) || slug === "executive") {
+    throw new AuthError(
+      "Invalid or reserved department name. Use letters/numbers (2-31 chars slug).",
+      400
+    );
+  }
+  return { name: slug, displayName: display };
+}
 
 class AuthError extends Error {
   constructor(message, statusCode = 400) {
@@ -39,12 +68,12 @@ function computeEffectiveAllowedRoles(role, department) {
   if (role === "admin") {
     return ["admin"];
   }
-  const dept = EMPLOYEE_DEPARTMENTS.has(department) ? department : "operations";
+  const dept = DEPT_SLUG_RE.test(department || "") ? department : "operations";
   return ["all", dept];
 }
 
 function formatUser(user) {
-  const department = EMPLOYEE_DEPARTMENTS.has(user.department) ? user.department : "operations";
+  const department = DEPT_SLUG_RE.test(user.department || "") ? user.department : "operations";
   return {
     id: user.id,
     email: user.email,
@@ -82,11 +111,9 @@ class AuthService {
     }
 
     const cleanDept = String(department || "").trim().toLowerCase();
-    if (!EMPLOYEE_DEPARTMENTS.has(cleanDept)) {
-      throw new AuthError(
-        "Please select a valid department (hr, sales, legal, finance, engineering, marketing, or operations).",
-        400
-      );
+    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+    if (!validDept) {
+      throw new AuthError("Please select a valid department.", 400);
     }
 
     const existing = await this.database.findUserByEmail(email);
@@ -178,6 +205,100 @@ class AuthService {
     return formatUser(user);
   }
 
+  async createUserByAdmin({ email: rawEmail, password, role = "user", department }) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      throw new AuthError("Please enter a valid email address.", 400);
+    }
+    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+      throw new AuthError("Password must be between 8 and 128 characters.", 400);
+    }
+    const cleanRole = String(role || "user").trim().toLowerCase();
+    if (cleanRole !== "user" && cleanRole !== "admin") {
+      throw new AuthError("Role must be 'user' or 'admin'.", 400);
+    }
+
+    const cleanDept = String(department || "operations").trim().toLowerCase();
+    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+    if (!validDept) {
+      throw new AuthError("Please select a valid department.", 400);
+    }
+
+    const existing = await this.database.findUserByEmail(email);
+    if (existing) {
+      throw new AuthError("An account with that email already exists.", 409);
+    }
+
+    try {
+      return await this.database.createUser(email, hashPassword(password), cleanRole, cleanDept);
+    } catch (err) {
+      if (err && err.code === "23505") {
+        throw new AuthError("An account with that email already exists.", 409);
+      }
+      throw err;
+    }
+  }
+
+  async updateUserByAdmin(userId, { email: rawEmail, password, department }, actorUserId) {
+    const target = await this.database.findUserById(userId);
+    if (!target) {
+      throw new AuthError("User not found.", 404);
+    }
+
+    const patch = {};
+    let passwordChanged = false;
+
+    if (rawEmail !== undefined) {
+      const email = normalizeEmail(rawEmail);
+      if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+        throw new AuthError("Please enter a valid email address.", 400);
+      }
+      if (email !== target.email.toLowerCase()) {
+        const existing = await this.database.findUserByEmail(email);
+        if (existing && existing.id !== userId) {
+          throw new AuthError("Another account already uses that email.", 409);
+        }
+        patch.email = email;
+      }
+    }
+
+    if (password !== undefined && String(password).length > 0) {
+      if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+        throw new AuthError("New password must be between 8 and 128 characters.", 400);
+      }
+      patch.passwordHash = hashPassword(password);
+      passwordChanged = true;
+    }
+
+    if (department !== undefined) {
+      const cleanDept = String(department || "").trim().toLowerCase();
+      const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+      if (!validDept) {
+        throw new AuthError("Invalid department.", 400);
+      }
+      patch.department = cleanDept;
+    }
+
+    let updated;
+    try {
+      updated = await this.database.updateUserByAdmin(userId, patch);
+    } catch (err) {
+      if (err && err.code === "23505") {
+        throw new AuthError("Another account already uses that email.", 409);
+      }
+      throw err;
+    }
+
+    if (passwordChanged) {
+      await this.database.deleteUserSessions(userId);
+    }
+
+    return {
+      user: updated,
+      reauthRequired: Boolean(passwordChanged && userId === actorUserId),
+    };
+  }
+
   async getAuthoritativeRole(userId) {
     return this.database.getUserRoleById(userId);
   }
@@ -188,7 +309,9 @@ module.exports = {
   AuthError,
   EMPLOYEE_DEPARTMENTS,
   DOCUMENT_DEPARTMENTS,
-  SENSITIVITIES,
   VALID_ACL_TAGS,
+  DEPT_SLUG_RE,
+  RESERVED_DEPARTMENTS,
+  normalizeDepartmentInput,
   computeEffectiveAllowedRoles,
 };

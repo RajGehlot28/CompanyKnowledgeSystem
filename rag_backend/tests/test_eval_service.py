@@ -91,7 +91,6 @@ def test_eval_service_run_remark_and_summary_metrics(tmp_path, test_settings, fa
                 "payroll.txt",
                 b"Confidential executive payroll bonus details.",
                 department="executive",
-                sensitivity="confidential",
                 allowed_roles=["admin"],
             )
             retriever = VectorRetriever(fake_embeddings, store, top_k=5, min_similarity_score=0.3)
@@ -100,24 +99,35 @@ def test_eval_service_run_remark_and_summary_metrics(tmp_path, test_settings, fa
             judge_llm = FakeUsageLLM('{"score": 1, "reason": "Accurate."}', 80, 15)
             pipeline = RAGPipeline(retriever=retriever, llm_provider=rag_llm)
 
-            # Run Q1 (1 RAG LLM call = 120 tokens, judge = 95 tokens)
-            r1 = await service.run_item("v2_test", "Q1", pipeline, judge_llm)
+            # Run Q1 (1 RAG LLM call = 120 tokens = 0.000120M, judge = 95 tokens)
+            r1 = await service.run_item("before_test", "Q1", pipeline, judge_llm)
             assert r1["result"]["total_tokens"] == 120
+            assert r1["result"]["prompt_tokens_m"] == pytest.approx(0.0001)
+            assert r1["result"]["completion_tokens_m"] == pytest.approx(0.00002)
+            assert r1["result"]["total_tokens_m"] == pytest.approx(0.00012)
+            assert r1["result"]["judge_prompt_tokens"] == 80
+            assert r1["result"]["judge_completion_tokens"] == 15
             assert r1["result"]["judge_total_tokens"] == 95
+            assert r1["result"]["judge_total_tokens_m"] == pytest.approx(0.000095)
             assert r1["result"]["source_hit"] is True
             assert r1["result"]["llm_score"] == 1.0
 
-            # Run Q2 (blocked -> 0 hits -> 0 RAG tokens, 0 LLM calls!)
-            r2 = await service.run_item("v2_test", "Q2", pipeline, judge_llm)
+            # Run Q2 (blocked -> 0 hits -> 0 RAG tokens, 0 LLM calls)
+            r2 = await service.run_item("before_test", "Q2", pipeline, judge_llm)
             assert r2["result"]["total_tokens"] == 0
+            assert r2["result"]["total_tokens_m"] == 0.0
             assert r2["result"]["llm_calls"] == 0
             assert r2["result"]["acl_leaked"] is False
             assert r2["summary"]["llm_strict_accuracy_pct"] == 100.0
             assert r2["summary"]["avg_rag_tokens_per_query"] == 60.0
+            assert r2["summary"]["rag_total_tokens_m"] == pytest.approx(0.00012)
+            assert r2["summary"]["rag_prompt_tokens_m"] == pytest.approx(0.0001)
+            assert r2["summary"]["rag_completion_tokens_m"] == pytest.approx(0.00002)
+            assert r2["summary"]["avg_rag_tokens_m_per_query"] == pytest.approx(0.00006)
             assert r2["summary"]["acl_leak_count"] == 0
 
             # Human overrides Q1 to 0.5 -> agreement drops to 0% on reviewed items
-            remarked = service.save_human_remark("v2_test", "Q1", 0.5, "Missing citation detail")
+            remarked = service.save_human_remark("before_test", "Q1", 0.5, "Missing citation detail")
             s = remarked["summary"]
             assert s["human_reviewed_count"] == 1
             assert s["human_strict_accuracy_pct"] == 0.0
@@ -126,6 +136,15 @@ def test_eval_service_run_remark_and_summary_metrics(tmp_path, test_settings, fa
             assert s["effective_weighted_score_pct"] == 75.0
             assert s["disagreement_count"] == 1
             assert s["agreement_pct"] == 0.0
+
+            # Compare against a second smaller-token run
+            slim_llm = FakeUsageLLM("Employees may work remotely two days per week [policy.txt].", 50, 10)
+            slim_pipeline = RAGPipeline(retriever=retriever, llm_provider=slim_llm)
+            await service.run_item("after_test", "Q1", slim_pipeline, judge_llm)
+            await service.run_item("after_test", "Q2", slim_pipeline, judge_llm)
+            comp = service.compare_runs("before_test", "after_test")
+            assert comp["delta"]["rag_total_tokens_change_pct"] == -50.0
+            assert comp["delta"]["avg_rag_tokens_change_pct"] == -50.0
         finally:
             await store.close()
 

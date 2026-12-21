@@ -23,7 +23,6 @@ const kpiUsers = document.getElementById("kpiUsers");
 const uploadForm = document.getElementById("uploadForm");
 const fileInput = document.getElementById("fileInput");
 const uploadDepartment = document.getElementById("uploadDepartment");
-const uploadSensitivity = document.getElementById("uploadSensitivity");
 const uploadRolesGroup = document.getElementById("uploadRolesGroup");
 const uploadBtn = document.getElementById("uploadBtn");
 const uploadStatus = document.getElementById("uploadStatus");
@@ -38,13 +37,51 @@ const docsEmpty = document.getElementById("docsEmpty");
 const docsTableWrapper = document.getElementById("docsTableWrapper");
 const docsTableBody = document.getElementById("docsTableBody");
 
-// Users table
+// Users & Departments
+const openAddUserBtn = document.getElementById("openAddUserBtn");
 const refreshUsersBtn = document.getElementById("refreshUsersBtn");
+const subTabUsersBtn = document.getElementById("subTabUsersBtn");
+const subTabDeptsBtn = document.getElementById("subTabDeptsBtn");
+const usersSubCount = document.getElementById("usersSubCount");
+const usersSubView = document.getElementById("usersSubView");
+const deptsSubView = document.getElementById("deptsSubView");
 const usersFeedback = document.getElementById("usersFeedback");
 const usersError = document.getElementById("usersError");
 const usersLoading = document.getElementById("usersLoading");
 const usersTableWrapper = document.getElementById("usersTableWrapper");
 const usersTableBody = document.getElementById("usersTableBody");
+
+// Departments management
+const addDeptForm = document.getElementById("addDeptForm");
+const newDeptName = document.getElementById("newDeptName");
+const addDeptBtn = document.getElementById("addDeptBtn");
+const deptsFeedback = document.getElementById("deptsFeedback");
+const deptsError = document.getElementById("deptsError");
+const deptsTableBody = document.getElementById("deptsTableBody");
+
+// Add User Modal
+const addUserModal = document.getElementById("addUserModal");
+const closeAddUserBtn = document.getElementById("closeAddUserBtn");
+const cancelAddUserBtn = document.getElementById("cancelAddUserBtn");
+const addUserForm = document.getElementById("addUserForm");
+const newUserEmail = document.getElementById("newUserEmail");
+const newUserRole = document.getElementById("newUserRole");
+const newUserDepartment = document.getElementById("newUserDepartment");
+const newUserPassword = document.getElementById("newUserPassword");
+const addUserError = document.getElementById("addUserError");
+const createUserBtn = document.getElementById("createUserBtn");
+
+// Edit User Modal
+const editUserModal = document.getElementById("editUserModal");
+const editUserSubtitle = document.getElementById("editUserSubtitle");
+const closeEditUserBtn = document.getElementById("closeEditUserBtn");
+const cancelEditUserBtn = document.getElementById("cancelEditUserBtn");
+const editUserForm = document.getElementById("editUserForm");
+const editUserEmail = document.getElementById("editUserEmail");
+const editUserDepartment = document.getElementById("editUserDepartment");
+const editUserPassword = document.getElementById("editUserPassword");
+const editUserError = document.getElementById("editUserError");
+const saveUserBtn = document.getElementById("saveUserBtn");
 
 // Ask AI
 const askForm = document.getElementById("askForm");
@@ -66,13 +103,17 @@ const closeModalBtn = document.getElementById("closeModalBtn");
 const cancelModalBtn = document.getElementById("cancelModalBtn");
 const editForm = document.getElementById("editForm");
 const editDepartment = document.getElementById("editDepartment");
-const editSensitivity = document.getElementById("editSensitivity");
 const editRolesGroup = document.getElementById("editRolesGroup");
 const editError = document.getElementById("editError");
 const saveMetaBtn = document.getElementById("saveMetaBtn");
 
 let allDocuments = [];
+let allUsers = [];
+let allDepartments = [];
+let currentAdminId = null;
 let editingDocId = null;
+let editingUserId = null;
+let usersSubMode = "users"; // "users" | "departments"
 
 function setHidden(el, hidden) {
   el.classList.toggle("hidden", hidden);
@@ -138,8 +179,11 @@ function updateKpis(docs) {
   kpiDocs.textContent = String(docs.length);
   const chunks = docs.reduce((sum, d) => sum + Number(d.chunk_count || 0), 0);
   kpiChunks.textContent = String(chunks);
-  const conf = docs.filter((d) => d.sensitivity === "confidential").length;
-  kpiConfidential.textContent = String(conf);
+  const adminOnly = docs.filter((d) => {
+    const roles = Array.isArray(d.allowed_roles) ? d.allowed_roles : [];
+    return roles.length === 1 && roles[0] === "admin";
+  }).length;
+  kpiConfidential.textContent = String(adminOnly);
 }
 
 function renderDocuments() {
@@ -172,11 +216,6 @@ function renderDocuments() {
     const dept = String(doc.department || "operations").toLowerCase();
     deptTd.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
     tr.appendChild(deptTd);
-
-    const sensTd = document.createElement("td");
-    const sens = String(doc.sensitivity || "internal").toLowerCase();
-    sensTd.appendChild(makeBadge(sens.toUpperCase(), `badge-sens-${sens}`));
-    tr.appendChild(sensTd);
 
     const rolesTd = document.createElement("td");
     const chipList = document.createElement("div");
@@ -287,7 +326,6 @@ function openEditModal(doc) {
   editingDocId = doc.document_id;
   editModalFilename.textContent = doc.filename;
   editDepartment.value = doc.department || "operations";
-  editSensitivity.value = doc.sensitivity || "internal";
   setCheckedRoles(editRolesGroup, doc.allowed_roles);
   clearBanner(editError);
   setHidden(editModal, false);
@@ -311,7 +349,6 @@ editForm.addEventListener("submit", async (event) => {
   try {
     const metadata = {
       department: editDepartment.value,
-      sensitivity: editSensitivity.value,
       allowed_roles: getCheckedRoles(editRolesGroup),
     };
     await window.Api.updateDocumentMetadata(editingDocId, metadata);
@@ -343,7 +380,6 @@ uploadForm.addEventListener("submit", async (event) => {
   try {
     const metadata = {
       department: uploadDepartment.value,
-      sensitivity: uploadSensitivity.value,
       allowed_roles: getCheckedRoles(uploadRolesGroup),
     };
     const data = await window.Api.uploadDocuments(files, metadata);
@@ -361,6 +397,136 @@ uploadForm.addEventListener("submit", async (event) => {
 docSearchInput.addEventListener("input", renderDocuments);
 refreshDocsBtn.addEventListener("click", loadDocuments);
 
+// Dynamic Department Sync (keeps Upload, Edit ACL, and User dropdowns synced live)
+function getEmployeeDepartments() {
+  return allDepartments.filter((d) => !d.is_document_only);
+}
+
+function populateDeptSelect(selectEl, list, preferredValue = null) {
+  if (!selectEl) return;
+  const previous = preferredValue !== null ? preferredValue : selectEl.value;
+  selectEl.replaceChildren();
+  for (const d of list) {
+    const opt = document.createElement("option");
+    opt.value = d.name;
+    opt.textContent = d.display_name || d.name.toUpperCase();
+    selectEl.appendChild(opt);
+  }
+  if (list.some((d) => d.name === previous)) {
+    selectEl.value = previous;
+  }
+}
+
+function buildRoleChip(value, labelText, { checked = false, disabled = false } = {}) {
+  const lbl = document.createElement("label");
+  lbl.className = disabled ? "check-chip locked" : "check-chip";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.value = value;
+  cb.checked = checked;
+  cb.disabled = disabled;
+  const span = document.createElement("span");
+  span.textContent = labelText;
+  lbl.appendChild(cb);
+  lbl.appendChild(span);
+  return lbl;
+}
+
+function rebuildRolesGroup(container, selectedValues) {
+  if (!container) return;
+  const selected = new Set(selectedValues);
+  container.replaceChildren();
+  container.appendChild(buildRoleChip("admin", "Admin (always)", { checked: true, disabled: true }));
+  container.appendChild(buildRoleChip("all", "All Employees", { checked: selected.has("all") }));
+  for (const d of getEmployeeDepartments()) {
+    container.appendChild(
+      buildRoleChip(d.name, d.display_name || d.name.toUpperCase(), { checked: selected.has(d.name) })
+    );
+  }
+}
+
+function syncDepartmentControls() {
+  const empDepts = getEmployeeDepartments();
+  populateDeptSelect(uploadDepartment, allDepartments);
+  populateDeptSelect(editDepartment, allDepartments);
+  populateDeptSelect(newUserDepartment, empDepts);
+  populateDeptSelect(editUserDepartment, empDepts);
+
+  const uploadChecked = getCheckedRoles(uploadRolesGroup);
+  rebuildRolesGroup(uploadRolesGroup, uploadChecked.length > 1 ? uploadChecked : ["admin", "all"]);
+  rebuildRolesGroup(editRolesGroup, getCheckedRoles(editRolesGroup));
+
+  if (allUsers.length > 0) renderUsers(allUsers);
+  renderDepartments();
+  updateSubTabMeta();
+}
+
+function updateSubTabMeta() {
+  usersSubCount.textContent =
+    usersSubMode === "users"
+      ? `${allUsers.length} user(s)`
+      : `${allDepartments.length} department(s)`;
+}
+
+function setUsersSubMode(mode) {
+  usersSubMode = mode;
+  const isUsers = mode === "users";
+  subTabUsersBtn.classList.toggle("active", isUsers);
+  subTabUsersBtn.setAttribute("aria-selected", String(isUsers));
+  subTabDeptsBtn.classList.toggle("active", !isUsers);
+  subTabDeptsBtn.setAttribute("aria-selected", String(!isUsers));
+  setHidden(usersSubView, !isUsers);
+  setHidden(deptsSubView, isUsers);
+  updateSubTabMeta();
+}
+
+async function loadDepartments() {
+  clearBanner(deptsError);
+  try {
+    const data = await window.Api.listDepartments();
+    allDepartments = Array.isArray(data.departments) ? data.departments : [];
+    syncDepartmentControls();
+  } catch (err) {
+    showBanner(deptsError, err.message || "Failed to load departments.");
+  }
+}
+
+function renderDepartments() {
+  deptsTableBody.replaceChildren();
+  for (const d of allDepartments) {
+    const tr = document.createElement("tr");
+
+    const keyTd = document.createElement("td");
+    keyTd.className = "filename-cell";
+    keyTd.textContent = d.name;
+    tr.appendChild(keyTd);
+
+    const nameTd = document.createElement("td");
+    nameTd.appendChild(makeBadge(d.display_name || d.name.toUpperCase(), `badge-dept-${d.name}`));
+    tr.appendChild(nameTd);
+
+    const scopeTd = document.createElement("td");
+    scopeTd.appendChild(
+      makeBadge(d.is_document_only ? "Docs Only" : "Users & Docs", d.is_document_only ? "badge-admin" : "badge-user")
+    );
+    tr.appendChild(scopeTd);
+
+    const uCountTd = document.createElement("td");
+    uCountTd.textContent = String(d.user_count ?? 0);
+    tr.appendChild(uCountTd);
+
+    const dCountTd = document.createElement("td");
+    dCountTd.textContent = String(d.document_count ?? 0);
+    tr.appendChild(dCountTd);
+
+    const dateTd = document.createElement("td");
+    dateTd.textContent = formatDate(d.created_at);
+    tr.appendChild(dateTd);
+
+    deptsTableBody.appendChild(tr);
+  }
+}
+
 // Users & Departments
 async function loadUsers() {
   clearBanner(usersError);
@@ -369,9 +535,10 @@ async function loadUsers() {
 
   try {
     const data = await window.Api.listUsers();
-    const users = Array.isArray(data.users) ? data.users : [];
-    kpiUsers.textContent = String(users.length);
-    renderUsers(users);
+    allUsers = Array.isArray(data.users) ? data.users : [];
+    kpiUsers.textContent = String(allUsers.length);
+    renderUsers(allUsers);
+    updateSubTabMeta();
   } catch (err) {
     if (err.status === 401 || err.status === 403) {
       window.location.replace("./admin.html");
@@ -383,8 +550,26 @@ async function loadUsers() {
   }
 }
 
+function openEditUserModal(user) {
+  editingUserId = user.id;
+  editUserSubtitle.textContent = `Account #${user.id} · Role: ${user.role.toUpperCase()}`;
+  editUserEmail.value = user.email || "";
+  editUserPassword.value = "";
+  populateDeptSelect(editUserDepartment, getEmployeeDepartments(), user.department || "operations");
+  editUserDepartment.disabled = user.role === "admin";
+  clearBanner(editUserError);
+  setHidden(editUserModal, false);
+}
+
+function closeEditUserModal() {
+  editingUserId = null;
+  editUserPassword.value = "";
+  setHidden(editUserModal, true);
+}
+
 function renderUsers(users) {
   usersTableBody.replaceChildren();
+  const empDepts = getEmployeeDepartments();
 
   for (const user of users) {
     const tr = document.createElement("tr");
@@ -407,11 +592,11 @@ function renderUsers(users) {
     const deptTd = document.createElement("td");
     const select = document.createElement("select");
     select.className = "dept-inline-select";
-    for (const dept of ["hr", "sales", "legal", "finance", "engineering", "marketing", "operations"]) {
+    for (const dept of empDepts) {
       const opt = document.createElement("option");
-      opt.value = dept;
-      opt.textContent = dept.toUpperCase();
-      opt.selected = (user.department || "operations") === dept;
+      opt.value = dept.name;
+      opt.textContent = (dept.display_name || dept.name).toUpperCase();
+      opt.selected = (user.department || "operations") === dept.name;
       select.appendChild(opt);
     }
     if (user.role === "admin") {
@@ -425,12 +610,10 @@ function renderUsers(users) {
     tr.appendChild(dateTd);
 
     const actionTd = document.createElement("td");
-    if (user.role === "admin") {
-      const note = document.createElement("span");
-      note.className = "muted xsmall";
-      note.textContent = "All access";
-      actionTd.appendChild(note);
-    } else {
+    const actionRow = document.createElement("div");
+    actionRow.className = "row-actions";
+
+    if (user.role !== "admin") {
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
       saveBtn.className = "btn btn-primary btn-sm";
@@ -445,14 +628,24 @@ function renderUsers(users) {
             usersFeedback,
             `Updated ${user.email}'s department to ${select.value.toUpperCase()}.`
           );
+          await Promise.all([loadUsers(), loadDepartments()]);
         } catch (err) {
           showBanner(usersError, err.message || "Failed to update department.");
         } finally {
           saveBtn.disabled = false;
         }
       });
-      actionTd.appendChild(saveBtn);
+      actionRow.appendChild(saveBtn);
     }
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-ghost btn-sm";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => openEditUserModal(user));
+    actionRow.appendChild(editBtn);
+
+    actionTd.appendChild(actionRow);
     tr.appendChild(actionTd);
 
     usersTableBody.appendChild(tr);
@@ -461,7 +654,119 @@ function renderUsers(users) {
   setHidden(usersTableWrapper, false);
 }
 
-refreshUsersBtn.addEventListener("click", loadUsers);
+subTabUsersBtn.addEventListener("click", () => setUsersSubMode("users"));
+subTabDeptsBtn.addEventListener("click", () => setUsersSubMode("departments"));
+refreshUsersBtn.addEventListener("click", () => Promise.all([loadUsers(), loadDepartments()]));
+
+// Add User modal handlers
+openAddUserBtn.addEventListener("click", () => {
+  addUserForm.reset();
+  newUserRole.value = "user";
+  newUserDepartment.disabled = false;
+  populateDeptSelect(newUserDepartment, getEmployeeDepartments(), "operations");
+  clearBanner(addUserError);
+  setHidden(addUserModal, false);
+  newUserEmail.focus();
+});
+newUserRole.addEventListener("change", () => {
+  newUserDepartment.disabled = newUserRole.value === "admin";
+});
+closeAddUserBtn.addEventListener("click", () => setHidden(addUserModal, true));
+cancelAddUserBtn.addEventListener("click", () => setHidden(addUserModal, true));
+
+addUserForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearBanner(addUserError);
+  clearBanner(usersFeedback);
+  createUserBtn.disabled = true;
+
+  try {
+    const payload = {
+      email: newUserEmail.value.trim(),
+      role: newUserRole.value,
+      department: newUserDepartment.value || "operations",
+      password: newUserPassword.value,
+    };
+    const data = await window.Api.createUser(payload);
+    setHidden(addUserModal, true);
+    setUsersSubMode("users");
+    showBanner(usersFeedback, `Created user ${data.user.email} (${data.user.role.toUpperCase()}).`);
+    await Promise.all([loadUsers(), loadDepartments()]);
+  } catch (err) {
+    showBanner(addUserError, err.message || "Failed to create user.");
+  } finally {
+    createUserBtn.disabled = false;
+  }
+});
+
+// Edit User modal handlers
+closeEditUserBtn.addEventListener("click", closeEditUserModal);
+cancelEditUserBtn.addEventListener("click", closeEditUserModal);
+
+editUserForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editingUserId) return;
+  clearBanner(editUserError);
+  clearBanner(usersFeedback);
+  saveUserBtn.disabled = true;
+
+  try {
+    const payload = {
+      email: editUserEmail.value.trim(),
+    };
+    if (!editUserDepartment.disabled) {
+      payload.department = editUserDepartment.value;
+    }
+    if (editUserPassword.value.length > 0) {
+      payload.password = editUserPassword.value;
+    }
+
+    const data = await window.Api.updateUser(editingUserId, payload);
+    const updatedEmail = data.user.email;
+    const needReauth = Boolean(data.reauth_required);
+    const wasSelf = editingUserId === currentAdminId;
+    closeEditUserModal();
+
+    if (needReauth) {
+      window.location.replace("./admin.html");
+      return;
+    }
+    if (wasSelf) {
+      adminUsername.textContent = updatedEmail;
+      adminAvatar.textContent = String(updatedEmail).slice(0, 2).toUpperCase();
+    }
+    showBanner(usersFeedback, `Saved changes for ${updatedEmail}.`);
+    await Promise.all([loadUsers(), loadDepartments()]);
+  } catch (err) {
+    showBanner(editUserError, err.message || "Failed to save user changes.");
+  } finally {
+    saveUserBtn.disabled = false;
+  }
+});
+
+// Add Department handler (immediately refreshes Upload & ACL checkboxes too!)
+addDeptForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearBanner(deptsError);
+  clearBanner(deptsFeedback);
+  const name = newDeptName.value.trim();
+  if (!name) return;
+
+  addDeptBtn.disabled = true;
+  try {
+    const data = await window.Api.createDepartment(name);
+    newDeptName.value = "";
+    showBanner(
+      deptsFeedback,
+      `Added department '${data.department.display_name}' (${data.department.name}). It is now available in Document Uploads, ACLs, Users, and Sign Up.`
+    );
+    await loadDepartments();
+  } catch (err) {
+    showBanner(deptsError, err.message || "Failed to add department.");
+  } finally {
+    addDeptBtn.disabled = false;
+  }
+});
 
 // Ask AI (Admin)
 questionInput.addEventListener("input", () => {
@@ -561,9 +866,11 @@ async function bootstrap() {
       return;
     }
 
+    currentAdminId = user.id;
     adminAvatar.textContent = String(user.email || "AD").slice(0, 2).toUpperCase();
     adminUsername.textContent = user.email;
     setHidden(adminShell, false);
+    await loadDepartments();
     await Promise.all([loadDocuments(), loadUsers()]);
   } catch {
     window.location.replace("./admin.html");

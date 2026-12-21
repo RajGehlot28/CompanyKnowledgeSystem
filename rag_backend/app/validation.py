@@ -10,14 +10,12 @@ import json
 
 from app.config import (
     ALLOWED_EXTENSIONS,
-    EMPLOYEE_ACL_TAGS,
-    VALID_ACL_TAGS,
-    VALID_DEPARTMENTS,
-    VALID_SENSITIVITIES,
+    RESERVED_DEPARTMENT_SLUGS,
 )
 from app.exceptions import ValidationError
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_DEPT_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 _MAX_FILENAME_LENGTH = 150
 _MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB zip-bomb guard
 
@@ -114,20 +112,16 @@ def validate_upload(raw_filename: str | None, data: bytes, max_bytes: int) -> tu
 
 
 def validate_department(department: str | None) -> str:
-    """Validate document department metadata."""
+    """Validate document department slug (accepts dynamic departments created by admin)."""
     normalized = (department or "").strip().lower()
-    if not normalized or normalized not in VALID_DEPARTMENTS:
-        allowed = ", ".join(sorted(VALID_DEPARTMENTS))
-        raise ValidationError(f"Invalid department '{normalized}'. Allowed: {allowed}.")
-    return normalized
-
-
-def validate_sensitivity(sensitivity: str | None) -> str:
-    """Validate document sensitivity classification."""
-    normalized = (sensitivity or "internal").strip().lower()
-    if normalized not in VALID_SENSITIVITIES:
-        allowed = ", ".join(sorted(VALID_SENSITIVITIES))
-        raise ValidationError(f"Invalid sensitivity '{normalized}'. Allowed: {allowed}.")
+    if (
+        not normalized
+        or not _DEPT_SLUG_RE.match(normalized)
+        or normalized in (RESERVED_DEPARTMENT_SLUGS - {"executive"})
+    ):
+        raise ValidationError(
+            f"Invalid department '{normalized}'. Use 2-31 lowercase letters, numbers, or '_'."
+        )
     return normalized
 
 
@@ -159,9 +153,11 @@ def normalize_allowed_roles(raw_roles: str | list[str] | None) -> list[str]:
         tag = item.strip().lower()
         if not tag:
             continue
-        if tag not in VALID_ACL_TAGS:
-            allowed = ", ".join(sorted(VALID_ACL_TAGS))
-            raise ValidationError(f"Invalid ACL role '{tag}'. Allowed: {allowed}.")
+        if tag in {"admin", "all"}:
+            cleaned.add(tag)
+            continue
+        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+            raise ValidationError(f"Invalid ACL role '{tag}'.")
         cleaned.add(tag)
     return sorted(cleaned)
 
@@ -178,9 +174,11 @@ def validate_caller_match_roles(role: str, raw_roles: str | list[str] | None) ->
         tag = item.strip().lower()
         if tag == "admin":
             raise ValidationError("Non-admin callers cannot request admin ACL access.")
-        if tag not in EMPLOYEE_ACL_TAGS:
-            allowed = ", ".join(sorted(EMPLOYEE_ACL_TAGS))
-            raise ValidationError(f"Invalid access tag '{tag}'. Allowed: {allowed}.")
+        if tag == "all":
+            cleaned.add("all")
+            continue
+        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+            raise ValidationError(f"Invalid access tag '{tag}'.")
         cleaned.add(tag)
     if not cleaned:
         return ["all"]

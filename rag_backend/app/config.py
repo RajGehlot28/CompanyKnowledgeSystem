@@ -14,9 +14,11 @@ EMPLOYEE_DEPARTMENTS: FrozenSet[str] = frozenset(
     {"hr", "sales", "legal", "finance", "engineering", "marketing", "operations"}
 )
 VALID_DEPARTMENTS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"executive"}
-VALID_SENSITIVITIES: FrozenSet[str] = frozenset({"public", "internal", "confidential"})
 VALID_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"admin", "all"}
 EMPLOYEE_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"all"}
+RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
+    {"admin", "all", "general", "user", "public", "internal", "confidential", "system", "none"}
+)
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "I couldn't find sufficient information in the uploaded documents to answer this question."

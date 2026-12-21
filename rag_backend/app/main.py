@@ -28,7 +28,7 @@ from app.schemas import (
     UpdateDocumentMetadataRequest,
     UploadResponse,
 )
-from app.validation import normalize_allowed_roles, validate_caller_match_roles
+from app.validation import normalize_allowed_roles, validate_caller_match_roles, validate_department
 
 logger = get_logger(__name__)
 
@@ -121,7 +121,6 @@ def create_app(
         files: list[UploadFile] = File(...),
         access_level: str = Form(default="all"),
         department: str = Form(default="operations"),
-        sensitivity: str = Form(default="internal"),
         allowed_roles: str | None = Form(default=None),
         _: Role = Depends(get_admin_role),
     ) -> UploadResponse:
@@ -143,7 +142,6 @@ def create_app(
             payloads,
             access_level=access_level,
             department=department,
-            sensitivity=sensitivity,
             allowed_roles=allowed_roles,
         )
 
@@ -166,11 +164,11 @@ def create_app(
         if not document_id or len(document_id) > 100:
             raise ValidationError("Invalid document ID.")
 
+        clean_department = validate_department(request.department)
         normalized_roles = normalize_allowed_roles(request.allowed_roles)
         updated = await active_store.update_document_metadata(
             document_id=document_id,
-            department=request.department,
-            sensitivity=request.sensitivity,
+            department=clean_department,
             allowed_roles=normalized_roles,
         )
         if updated is None:

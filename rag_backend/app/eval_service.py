@@ -118,6 +118,10 @@ def _safe_pct(num: float, den: int) -> float | None:
     return round((num / den) * 100.0, 1)
 
 
+def _to_millions(tokens: int) -> float:
+    return round(max(0, int(tokens)) / 1_000_000.0, 6)
+
+
 def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Compute strict binary, weighted 0/0.5/1, agreement, ACL, token, and latency summaries."""
     total_items = len(dataset)
@@ -143,6 +147,8 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
     rag_prompt_tokens = 0
     rag_completion_tokens = 0
     rag_llm_calls = 0
+    judge_prompt_tokens = 0
+    judge_completion_tokens = 0
     judge_total_tokens = 0
 
     latencies: list[int] = []
@@ -167,6 +173,7 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
             "effective_weighted_sum": 0.0,
             "rag_tokens_sum": 0,
             "avg_rag_tokens": 0.0,
+            "rag_tokens_m_sum": 0.0,
             "llm_strict_pct": None,
             "human_strict_pct": None,
             "effective_strict_pct": None,
@@ -186,6 +193,7 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
                 "effective_weighted_sum": 0.0,
                 "rag_tokens_sum": 0,
                 "avg_rag_tokens": 0.0,
+                "rag_tokens_m_sum": 0.0,
                 "llm_strict_pct": None,
                 "human_strict_pct": None,
                 "effective_strict_pct": None,
@@ -199,11 +207,14 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
 
         bucket["evaluated"] += 1
         bucket["rag_tokens_sum"] += int(res.get("total_tokens", 0))
+        bucket["rag_tokens_m_sum"] = _to_millions(bucket["rag_tokens_sum"])
 
         rag_total_tokens += int(res.get("total_tokens", 0))
         rag_prompt_tokens += int(res.get("prompt_tokens", 0))
         rag_completion_tokens += int(res.get("completion_tokens", 0))
         rag_llm_calls += int(res.get("llm_calls", 0))
+        judge_prompt_tokens += int(res.get("judge_prompt_tokens", 0))
+        judge_completion_tokens += int(res.get("judge_completion_tokens", 0))
         judge_total_tokens += int(res.get("judge_total_tokens", 0))
 
         if isinstance(res.get("latency_ms"), (int, float)):
@@ -289,9 +300,16 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
         "rag_total_tokens": rag_total_tokens,
         "rag_prompt_tokens": rag_prompt_tokens,
         "rag_completion_tokens": rag_completion_tokens,
+        "rag_total_tokens_m": _to_millions(rag_total_tokens),
+        "rag_prompt_tokens_m": _to_millions(rag_prompt_tokens),
+        "rag_completion_tokens_m": _to_millions(rag_completion_tokens),
         "avg_rag_tokens_per_query": round(rag_total_tokens / evaluated_count, 1) if evaluated_count else 0.0,
+        "avg_rag_tokens_m_per_query": round((rag_total_tokens / evaluated_count) / 1_000_000.0, 6) if evaluated_count else 0.0,
         "rag_llm_calls": rag_llm_calls,
+        "judge_prompt_tokens": judge_prompt_tokens,
+        "judge_completion_tokens": judge_completion_tokens,
         "judge_total_tokens": judge_total_tokens,
+        "judge_total_tokens_m": _to_millions(judge_total_tokens),
         "latency_p50_ms": _percentile(latencies, 50),
         "latency_p95_ms": _percentile(latencies, 95),
         "by_type": by_type,
@@ -374,7 +392,7 @@ class EvalService:
         judge_llm: LLMProvider,
         item: dict[str, Any],
         actual_answer: str,
-    ) -> tuple[float, str, int]:
+    ) -> tuple[float, str, int, int, int]:
         user_prompt = (
             f"Question Type: {item.get('query_type')}\n"
             f"Partial Answerable: {bool(item.get('partial_answerable'))}\n"
@@ -390,13 +408,17 @@ class EvalService:
         if callable(generate_with_usage):
             llm_res: LLMResult = await generate_with_usage(JUDGE_SYSTEM_PROMPT, user_prompt)
             raw_reply = llm_res.content
+            judge_prompt_tokens = llm_res.prompt_tokens
+            judge_completion_tokens = llm_res.completion_tokens
             judge_tokens = llm_res.total_tokens
         else:
             raw_reply = await judge_llm.generate(JUDGE_SYSTEM_PROMPT, user_prompt)
+            judge_prompt_tokens = 0
+            judge_completion_tokens = 0
             judge_tokens = 0
 
         score, reason = _parse_judge_json(raw_reply)
-        return score, reason, judge_tokens
+        return score, reason, judge_prompt_tokens, judge_completion_tokens, judge_tokens
 
     async def run_item(
         self,
@@ -428,8 +450,14 @@ class EvalService:
         abstained = _is_abstained(resp.answer, resp.insufficient_context)
         acl_leaked = bool(item.get("query_type") == "blocked" and not abstained)
 
-        # step-3: grade answer with LLM-as-a-judge (separate token tracking)
-        llm_score, llm_reason, judge_tokens = await self._grade_with_judge(
+        # step-3: grade answer with LLM-as-a-judge (separate token tracking in raw + millions)
+        (
+            llm_score,
+            llm_reason,
+            judge_prompt_tokens,
+            judge_completion_tokens,
+            judge_tokens,
+        ) = await self._grade_with_judge(
             judge_llm=judge_llm,
             item=item,
             actual_answer=resp.answer,
@@ -452,10 +480,16 @@ class EvalService:
             "prompt_tokens": rag_metrics.prompt_tokens,
             "completion_tokens": rag_metrics.completion_tokens,
             "total_tokens": rag_metrics.total_tokens,
+            "prompt_tokens_m": _to_millions(rag_metrics.prompt_tokens),
+            "completion_tokens_m": _to_millions(rag_metrics.completion_tokens),
+            "total_tokens_m": _to_millions(rag_metrics.total_tokens),
             "llm_calls": rag_metrics.llm_calls,
             "latency_ms": rag_metrics.latency_ms,
             "judge_model": getattr(judge_llm, "model_name", "judge"),
+            "judge_prompt_tokens": judge_prompt_tokens,
+            "judge_completion_tokens": judge_completion_tokens,
             "judge_total_tokens": judge_tokens,
+            "judge_total_tokens_m": _to_millions(judge_tokens),
             "llm_score": llm_score,
             "llm_binary": 1 if llm_score == 1.0 else 0,
             "llm_reason": llm_reason,
@@ -473,6 +507,40 @@ class EvalService:
             "item_id": item_id,
             "result": record,
             "summary": compute_summary(dataset, raw["items"]),
+        }
+
+    def compare_runs(self, before_run_id: str, after_run_id: str) -> dict[str, Any]:
+        """Compare summary metrics between a before run and an after run."""
+        before_path = self._run_file(before_run_id)
+        after_path = self._run_file(after_run_id)
+        if not before_path.exists():
+            raise NotFoundError(f"Run '{before_run_id}' not found at {before_path}.")
+        if not after_path.exists():
+            raise NotFoundError(f"Run '{after_run_id}' not found at {after_path}.")
+
+        before_summary = self.get_run(before_run_id)["summary"]
+        after_summary = self.get_run(after_run_id)["summary"]
+
+        def _delta_pct(before_val: float, after_val: float) -> float | None:
+            if before_val <= 0:
+                return None
+            return round(((after_val - before_val) / before_val) * 100.0, 1)
+
+        return {
+            "before_run_id": sanitize_run_id(before_run_id),
+            "after_run_id": sanitize_run_id(after_run_id),
+            "before": before_summary,
+            "after": after_summary,
+            "delta": {
+                "rag_total_tokens_change_pct": _delta_pct(
+                    before_summary["rag_total_tokens"],
+                    after_summary["rag_total_tokens"],
+                ),
+                "avg_rag_tokens_change_pct": _delta_pct(
+                    before_summary["avg_rag_tokens_per_query"],
+                    after_summary["avg_rag_tokens_per_query"],
+                ),
+            },
         }
 
     def save_human_remark(

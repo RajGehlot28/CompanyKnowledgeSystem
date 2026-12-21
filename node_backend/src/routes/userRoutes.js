@@ -1,9 +1,9 @@
 "use strict";
 
 const express = require("express");
-const { EMPLOYEE_DEPARTMENTS } = require("../services/authService");
+const { AuthError } = require("../services/authService");
 
-function createUserRouter({ database, requireAuth, requireRole }) {
+function createUserRouter({ authService, database, requireAuth, requireRole }) {
   const router = express.Router();
 
   // Admin-only user inventory (never returns password_hash)
@@ -16,6 +16,21 @@ function createUserRouter({ database, requireAuth, requireRole }) {
     }
   });
 
+  // Admin-only user creation
+  router.post("/", requireAuth, requireRole(["admin"]), async (req, res, next) => {
+    try {
+      const { email, password, role, department } = req.body || {};
+      const user = await authService.createUserByAdmin({ email, password, role, department });
+      return res.status(201).json({ user });
+    } catch (err) {
+      if (err instanceof AuthError) {
+        return res.status(err.statusCode).json({ error: err.message });
+      }
+      return next(err);
+    }
+  });
+
+  // Admin-only edit: email, optional password reset, and/or department reassignment
   router.patch("/:userId", requireAuth, requireRole(["admin"]), async (req, res, next) => {
     try {
       const userId = Number.parseInt(req.params.userId, 10);
@@ -23,21 +38,25 @@ function createUserRouter({ database, requireAuth, requireRole }) {
         return res.status(400).json({ error: "Invalid user ID." });
       }
 
-      const department = String((req.body && req.body.department) || "").trim().toLowerCase();
-      if (!EMPLOYEE_DEPARTMENTS.has(department)) {
-        return res.status(400).json({
-          error: "Invalid department. Allowed: hr, sales, legal, finance, engineering, marketing, operations.",
-        });
-      }
+      const body = req.body || {};
+      const result = await authService.updateUserByAdmin(
+        userId,
+        {
+          email: body.email,
+          password: body.password,
+          department: body.department,
+        },
+        req.user.id
+      );
 
-      const targetUser = await database.findUserById(userId);
-      if (!targetUser) {
-        return res.status(404).json({ error: "User not found." });
-      }
-
-      const updated = await database.updateUserDepartment(userId, department);
-      return res.status(200).json({ user: updated });
+      return res.status(200).json({
+        user: result.user,
+        reauth_required: result.reauthRequired,
+      });
     } catch (err) {
+      if (err instanceof AuthError) {
+        return res.status(err.statusCode).json({ error: err.message });
+      }
       return next(err);
     }
   });

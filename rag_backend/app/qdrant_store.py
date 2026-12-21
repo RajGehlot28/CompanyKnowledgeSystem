@@ -38,7 +38,6 @@ class DocumentMetadata:
     upload_timestamp: str
     content_hash: str
     department: str
-    sensitivity: str
     allowed_roles: list[str]
     access_level: str
     chunk_count: int
@@ -167,7 +166,6 @@ class QdrantStore:
                         "upload_timestamp": metadata.upload_timestamp,
                         "content_hash": metadata.content_hash,
                         "department": metadata.department,
-                        "sensitivity": metadata.sensitivity,
                         "allowed_roles": metadata.allowed_roles,
                         "access_level": metadata.access_level,
                         "chunk_count": metadata.chunk_count,
@@ -253,7 +251,6 @@ class QdrantStore:
             upload_timestamp=str(payload.get("upload_timestamp", "")),
             content_hash=str(payload.get("content_hash", "")),
             department=str(payload.get("department", "operations")),
-            sensitivity=str(payload.get("sensitivity", "internal")),
             allowed_roles=roles,
             access_level=str(payload.get("access_level") or derive_access_level(roles)),
             chunk_count=int(payload.get("chunk_count", 0)),
@@ -281,7 +278,6 @@ class QdrantStore:
                     "upload_timestamp",
                     "content_hash",
                     "department",
-                    "sensitivity",
                     "allowed_roles",
                     "access_level",
                     "chunk_count",
@@ -298,7 +294,6 @@ class QdrantStore:
         self,
         document_id: str,
         department: str,
-        sensitivity: str,
         allowed_roles: list[str],
     ) -> DocumentMetadata | None:
         """Update ACL metadata on all chunks for document_id without re-embedding."""
@@ -312,7 +307,6 @@ class QdrantStore:
                 collection_name=self.collection_name,
                 payload={
                     "department": department,
-                    "sensitivity": sensitivity,
                     "allowed_roles": allowed_roles,
                     "access_level": access_level,
                 },
@@ -326,10 +320,9 @@ class QdrantStore:
                 ),
             )
             logger.info(
-                "Updated ACL metadata for document_id=%s (dept=%s, sensitivity=%s, allowed=%s)",
+                "Updated ACL metadata for document_id=%s (dept=%s, allowed=%s)",
                 document_id,
                 department,
-                sensitivity,
                 allowed_roles,
             )
             return DocumentMetadata(
@@ -339,7 +332,6 @@ class QdrantStore:
                 upload_timestamp=existing.upload_timestamp,
                 content_hash=existing.content_hash,
                 department=department,
-                sensitivity=sensitivity,
                 allowed_roles=allowed_roles,
                 access_level=access_level,
                 chunk_count=existing.chunk_count,
@@ -383,7 +375,6 @@ class QdrantStore:
                         "upload_timestamp",
                         "content_hash",
                         "department",
-                        "sensitivity",
                         "allowed_roles",
                         "access_level",
                         "chunk_count",

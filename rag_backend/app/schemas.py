@@ -5,17 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 UserRole = Literal["admin", "user"]
-Department = Literal[
-    "hr",
-    "sales",
-    "legal",
-    "finance",
-    "engineering",
-    "marketing",
-    "operations",
-    "executive",
-]
-Sensitivity = Literal["public", "internal", "confidential"]
+Department = str
 AccessLevel = Literal["all", "department", "admin_only"]
 
 
@@ -47,7 +37,6 @@ class DocumentInfo(BaseModel):
     file_type: str
     upload_timestamp: str
     department: Department = "operations"
-    sensitivity: Sensitivity = "internal"
     allowed_roles: list[str]
     access_level: AccessLevel
     chunk_count: int
@@ -56,7 +45,6 @@ class DocumentInfo(BaseModel):
 
 class UpdateDocumentMetadataRequest(BaseModel):
     department: Department
-    sensitivity: Sensitivity
     allowed_roles: list[str] = Field(..., min_length=1)
 
 

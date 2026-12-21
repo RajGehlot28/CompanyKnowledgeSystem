@@ -30,7 +30,6 @@ CREATE TABLE IF NOT EXISTS documents (
   filename TEXT NOT NULL,
   file_type TEXT NOT NULL,
   department TEXT NOT NULL CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive')),
-  sensitivity TEXT NOT NULL CHECK (sensitivity IN ('public', 'internal', 'confidential')),
   allowed_roles TEXT[] NOT NULL,
   chunk_count INTEGER NOT NULL DEFAULT 0,
   content_hash TEXT UNIQUE,
@@ -58,6 +57,45 @@ BEGIN
   END IF;
   ALTER TABLE documents ADD CONSTRAINT documents_department_check
     CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive'));
+END $$;
+`;
+
+const MIGRATE_DROP_SENSITIVITY_SQL = `
+ALTER TABLE documents DROP COLUMN IF EXISTS sensitivity;
+`;
+
+const MIGRATE_DYNAMIC_DEPARTMENTS_SQL = `
+CREATE TABLE IF NOT EXISTS departments (
+  name TEXT PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_]{1,30}$'),
+  display_name TEXT NOT NULL,
+  is_document_only BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO departments (name, display_name, is_document_only) VALUES
+  ('hr', 'HR', FALSE),
+  ('sales', 'Sales', FALSE),
+  ('legal', 'Legal', FALSE),
+  ('finance', 'Finance', FALSE),
+  ('engineering', 'Engineering', FALSE),
+  ('marketing', 'Marketing', FALSE),
+  ('operations', 'Operations', FALSE),
+  ('executive', 'Executive', TRUE)
+ON CONFLICT (name) DO NOTHING;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'documents_department_check') THEN
+    ALTER TABLE documents DROP CONSTRAINT documents_department_check;
+  END IF;
+  ALTER TABLE documents ADD CONSTRAINT documents_department_check
+    CHECK (department ~ '^[a-z][a-z0-9_]{1,30}$');
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_department_check') THEN
+    ALTER TABLE users DROP CONSTRAINT users_department_check;
+  END IF;
+  ALTER TABLE users ADD CONSTRAINT users_department_check
+    CHECK (department ~ '^[a-z][a-z0-9_]{1,30}$');
 END $$;
 `;
 
@@ -155,7 +193,6 @@ function formatDocumentRow(row) {
     filename: row.filename,
     file_type: row.file_type,
     department: row.department,
-    sensitivity: row.sensitivity,
     allowed_roles: allowedRoles,
     access_level: deriveAccessLevel(allowedRoles),
     chunk_count: row.chunk_count,
@@ -173,6 +210,8 @@ class AppDatabase {
     await this.pool.query(MIGRATE_USERNAME_TO_EMAIL_SQL);
     await this.pool.query(SCHEMA_SQL);
     await this.pool.query(MIGRATE_GENERAL_DEPT_SQL);
+    await this.pool.query(MIGRATE_DROP_SENSITIVITY_SQL);
+    await this.pool.query(MIGRATE_DYNAMIC_DEPARTMENTS_SQL);
   }
 
   async findUserByEmail(email) {
@@ -210,6 +249,76 @@ class AppDatabase {
        WHERE id = $2
        RETURNING id, email, role, department, created_at`,
       [department, userId]
+    );
+    return rows[0] || null;
+  }
+
+  async updateUserByAdmin(userId, { email, passwordHash, department }) {
+    const setClauses = [];
+    const params = [];
+
+    if (email !== undefined) {
+      params.push(email.toLowerCase());
+      setClauses.push(`email = $${params.length}`);
+    }
+    if (passwordHash !== undefined) {
+      params.push(passwordHash);
+      setClauses.push(`password_hash = $${params.length}`);
+    }
+    if (department !== undefined) {
+      params.push(department);
+      setClauses.push(`department = $${params.length}`);
+    }
+    if (setClauses.length === 0) {
+      return this.findUserById(userId);
+    }
+
+    params.push(userId);
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET ${setClauses.join(", ")}
+       WHERE id = $${params.length}
+       RETURNING id, email, role, department, created_at`,
+      params
+    );
+    return rows[0] || null;
+  }
+
+  async deleteUserSessions(userId) {
+    await this.pool.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+  }
+
+  async listDepartments() {
+    const { rows } = await this.pool.query(
+      `SELECT
+         d.name,
+         d.display_name,
+         d.is_document_only,
+         d.created_at,
+         (SELECT COUNT(*)::int FROM users u WHERE u.department = d.name) AS user_count,
+         (SELECT COUNT(*)::int FROM documents doc WHERE doc.department = d.name) AS document_count
+       FROM departments d
+       ORDER BY d.is_document_only ASC, d.display_name ASC`
+    );
+    return rows;
+  }
+
+  async hasDepartment(name, { allowDocumentOnly = false } = {}) {
+    const { rows } = await this.pool.query(
+      allowDocumentOnly
+        ? "SELECT 1 FROM departments WHERE name = $1"
+        : "SELECT 1 FROM departments WHERE name = $1 AND is_document_only = FALSE",
+      [name]
+    );
+    return rows.length > 0;
+  }
+
+  async createDepartment(name, displayName, isDocumentOnly = false) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO departments (name, display_name, is_document_only, created_at)
+       VALUES ($1, $2, $3, NOW())
+       RETURNING name, display_name, is_document_only, created_at, 0::int AS user_count, 0::int AS document_count`,
+      [name, displayName, Boolean(isDocumentOnly)]
     );
     return rows[0] || null;
   }
@@ -267,23 +376,21 @@ class AppDatabase {
   async upsertDocument(doc, uploadedByUserId = null) {
     const { rows } = await this.pool.query(
       `INSERT INTO documents (
-         document_id, filename, file_type, department, sensitivity,
+         document_id, filename, file_type, department,
          allowed_roles, chunk_count, content_hash, uploaded_by, created_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10)
+       VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9)
        ON CONFLICT (document_id) DO UPDATE SET
          department = EXCLUDED.department,
-         sensitivity = EXCLUDED.sensitivity,
          allowed_roles = EXCLUDED.allowed_roles,
          chunk_count = EXCLUDED.chunk_count
-       RETURNING document_id, filename, file_type, department, sensitivity,
+       RETURNING document_id, filename, file_type, department,
                  allowed_roles, chunk_count, content_hash, uploaded_by, created_at`,
       [
         doc.document_id,
         doc.filename,
         doc.file_type,
         doc.department || "operations",
-        doc.sensitivity || "internal",
         doc.allowed_roles || ["admin"],
         doc.chunk_count || 0,
         doc.content_hash || null,
@@ -297,7 +404,7 @@ class AppDatabase {
   async listDocumentsForRoles(isAdmin, allowedRoles) {
     if (isAdmin) {
       const { rows } = await this.pool.query(
-        `SELECT document_id, filename, file_type, department, sensitivity,
+        `SELECT document_id, filename, file_type, department,
                 allowed_roles, chunk_count, uploaded_by, created_at
          FROM documents
          ORDER BY created_at DESC`
@@ -306,7 +413,7 @@ class AppDatabase {
     }
 
     const { rows } = await this.pool.query(
-      `SELECT document_id, filename, file_type, department, sensitivity,
+      `SELECT document_id, filename, file_type, department,
               allowed_roles, chunk_count, uploaded_by, created_at
        FROM documents
        WHERE allowed_roles && $1::text[]
@@ -316,16 +423,15 @@ class AppDatabase {
     return rows.map(formatDocumentRow);
   }
 
-  async updateDocumentMetadata(documentId, { department, sensitivity, allowedRoles }) {
+  async updateDocumentMetadata(documentId, { department, allowedRoles }) {
     const { rows } = await this.pool.query(
       `UPDATE documents
        SET department = $1,
-           sensitivity = $2,
-           allowed_roles = $3::text[]
-       WHERE document_id = $4
-       RETURNING document_id, filename, file_type, department, sensitivity,
+           allowed_roles = $2::text[]
+       WHERE document_id = $3
+       RETURNING document_id, filename, file_type, department,
                  allowed_roles, chunk_count, uploaded_by, created_at`,
-      [department, sensitivity, allowedRoles, documentId]
+      [department, allowedRoles, documentId]
     );
     return rows[0] ? formatDocumentRow(rows[0]) : null;
   }

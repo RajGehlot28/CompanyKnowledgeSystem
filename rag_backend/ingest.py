@@ -9,9 +9,9 @@ Usage:
 Metadata resolution order:
     1. Entry matching filename or relative path in company_docs/acl_manifest.json
     2. Folder path defaults:
-       - admin_only/...         -> department=executive, sensitivity=confidential, allowed_roles=["admin"]
-       - all/<dept>/...         -> department=<dept>, sensitivity=internal, allowed_roles=["admin", <dept>]
-       - all/...                -> department=operations, sensitivity=internal, allowed_roles=["admin", "all"]
+       - admin_only/...         -> department=executive, allowed_roles=["admin"]
+       - all/<dept>/...         -> department=<dept>, allowed_roles=["admin", <dept>]
+       - all/...                -> department=operations, allowed_roles=["admin", "all"]
 """
 
 import argparse
@@ -67,34 +67,33 @@ def _infer_metadata(
     root_dir: Path,
     manifest: dict[str, dict],
     default_access_level: str,
-) -> tuple[str, str, str, list[str] | None]:
-    """Return (access_level, department, sensitivity, allowed_roles)."""
+) -> tuple[str, str, list[str] | None]:
+    """Return (access_level, department, allowed_roles)."""
     rel_posix = file_path.relative_to(root_dir).as_posix()
     entry = manifest.get(rel_posix) or manifest.get(file_path.name)
     if isinstance(entry, dict):
         roles = entry.get("allowed_roles")
         dept = str(entry.get("department", "operations"))
-        sens = str(entry.get("sensitivity", "internal"))
         level = "admin_only" if roles == ["admin"] else "all"
-        return level, dept, sens, roles
+        return level, dept, roles
 
     parts = [part.lower() for part in file_path.relative_to(root_dir).parts]
     if len(parts) >= 2 and parts[0] == "admin_only":
         dept = "legal" if any("legal" in p for p in parts[1:-1]) else (
             "hr" if "hr" in parts[1:-1] else "executive"
         )
-        return "admin_only", dept, "confidential", ["admin"]
+        return "admin_only", dept, ["admin"]
 
     if len(parts) >= 2 and parts[0] == "all":
         for folder in parts[1:-1]:
             if folder in _KNOWN_DEPARTMENTS:
-                return "all", folder, "internal", ["admin", folder]
+                return "all", folder, ["admin", folder]
             if "legal" in folder:
-                return "all", "legal", "internal", ["admin", "legal"]
-        return "all", "operations", "internal", ["admin", "all"]
+                return "all", "legal", ["admin", "legal"]
+        return "all", "operations", ["admin", "all"]
 
     fallback_roles = ["admin"] if default_access_level == "admin_only" else ["admin", "all"]
-    return default_access_level, "operations", "internal", fallback_roles
+    return default_access_level, "operations", fallback_roles
 
 
 def discover_files(root_dir: Path) -> tuple[list[Path], int]:
@@ -165,14 +164,14 @@ async def ingest_directory(
 
     for file_path in files:
         rel_path = file_path.relative_to(resolved_root)
-        access_level, department, sensitivity, allowed_roles = _infer_metadata(
+        access_level, department, allowed_roles = _infer_metadata(
             file_path, resolved_root, manifest, default_access_level
         )
 
         if dry_run:
             print(
                 f"[DRY-RUN] Would ingest: {rel_path} "
-                f"(dept={department}, sensitivity={sensitivity}, allowed={allowed_roles})"
+                f"(dept={department}, allowed={allowed_roles})"
             )
             continue
 
@@ -190,7 +189,6 @@ async def ingest_directory(
                 data=data,
                 access_level=access_level,
                 department=department,
-                sensitivity=sensitivity,
                 allowed_roles=allowed_roles,
             )
             summary.uploaded += 1

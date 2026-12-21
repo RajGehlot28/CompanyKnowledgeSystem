@@ -1,6 +1,7 @@
 """Stateless, document-grounded RAG pipeline orchestration with optional usage metrics."""
 
 from dataclasses import dataclass
+import re
 import time
 
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
@@ -20,7 +21,8 @@ Strict rules:
 {INSUFFICIENT_CONTEXT_MESSAGE}
 4. Include the source document filename(s) in your answer in brackets, for example: [policy.pdf].
 5. Keep the answer concise, accurate, and directly relevant to the question.
-6. Never present assumptions or inferred facts as certain."""
+6. Never present assumptions or inferred facts as certain.
+7. Output plain clean text only — do NOT use Markdown formatting such as *, **, #, or backticks. For lists, use "- " dashes or numbered lines like "1. "."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,21 @@ def build_citations(hits: list[SearchHit]) -> list[Citation]:
         for data in grouped.values()
     ]
     return sorted(citations, key=lambda item: item.score, reverse=True)
+
+
+def _clean_answer_formatting(answer: str) -> str:
+    """Strip Markdown asterisks, heading hashes, and backticks for clean plain-text output."""
+    cleaned = answer.strip()
+    # Turn leading "* " Markdown bullets into plain "- " bullets
+    cleaned = re.sub(r"(?m)^(\s*)\*\s+", r"\1- ", cleaned)
+    # Strip paired Markdown bold/italic markers (***text***, **text**, *text*)
+    cleaned = re.sub(r"\*{1,3}([^\*\n]+?)\*{1,3}", r"\1", cleaned)
+    # Remove any leftover stray double/triple asterisks
+    cleaned = re.sub(r"\*{2,}", "", cleaned)
+    # Remove leading Markdown heading hashes and inline backticks
+    cleaned = re.sub(r"(?m)^#{1,6}\s+", "", cleaned)
+    cleaned = re.sub(r"`([^`\n]+)`", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def _is_insufficient_response(answer: str) -> bool:
@@ -168,6 +185,7 @@ class RAGPipeline:
             total_tokens = 0
 
         elapsed = int((time.perf_counter() - started) * 1000)
+        answer = _clean_answer_formatting(answer)
 
         # step-4: withhold citations if the LLM determined evidence is insufficient
         if _is_insufficient_response(answer):

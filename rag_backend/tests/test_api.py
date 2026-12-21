@@ -46,7 +46,6 @@ def test_full_v2_acl_workflow_and_live_metadata_patch(test_settings, fake_embedd
             headers=_headers("admin"),
             data={
                 "department": "sales",
-                "sensitivity": "internal",
                 "allowed_roles": '["admin","sales"]',
             },
             files=[
@@ -85,7 +84,7 @@ def test_full_v2_acl_workflow_and_live_metadata_patch(test_settings, fake_embedd
         forbidden_patch = client.patch(
             f"/documents/{doc_id}",
             headers=_headers("user", "all,hr"),
-            json={"department": "sales", "sensitivity": "internal", "allowed_roles": ["admin", "all"]},
+            json={"department": "sales", "allowed_roles": ["admin", "all"]},
         )
         assert forbidden_patch.status_code == 403
 
@@ -93,10 +92,10 @@ def test_full_v2_acl_workflow_and_live_metadata_patch(test_settings, fake_embedd
         patch_res = client.patch(
             f"/documents/{doc_id}",
             headers=_headers("admin"),
-            json={"department": "sales", "sensitivity": "public", "allowed_roles": ["admin", "hr", "sales"]},
+            json={"department": "sales", "allowed_roles": ["admin", "hr", "sales"]},
         )
         assert patch_res.status_code == 200
-        assert patch_res.json()["sensitivity"] == "public"
+        assert set(patch_res.json()["allowed_roles"]) == {"admin", "hr", "sales"}
         assert len(client.get("/documents", headers=_headers("user", "all,hr")).json()["documents"]) == 1
         hr_ask_after = client.post(
             "/ask",

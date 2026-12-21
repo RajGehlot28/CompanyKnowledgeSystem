@@ -20,7 +20,7 @@ async function main() {
     for (const doc of docs) {
       await database.upsertDocument(doc, null);
       logger.info(
-        `Synced: ${doc.filename} (dept=${doc.department}, sensitivity=${doc.sensitivity}, allowed=[${doc.allowed_roles.join(",")}])`
+        `Synced: ${doc.filename} (dept=${doc.department}, allowed=[${doc.allowed_roles.join(",")}])`
       );
     }
     logger.info(`Sync complete: ${docs.length} document(s) mirrored to PostgreSQL.`);

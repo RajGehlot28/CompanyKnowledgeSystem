@@ -37,32 +37,28 @@
     <main class="admin-content">
       <header class="page-header">
         <div>
-          <h1>Golden Dataset Testing &amp; Review</h1>
+          <h1>Golden Dataset Review Workbench</h1>
           <p class="muted small">
-            Runs all 80 benchmark queries through RAG + LLM-as-a-judge, tracks RAG tokens separately, and lets you remark any answer.
+            Review each query one by one while RAG + LLM judge evaluate the remaining questions in the background.
           </p>
         </div>
 
         <div class="eval-controls">
-          <label class="inline-field">
-            <span class="xsmall muted">Run ID</span>
-            <input id="runIdInput" type="text" value="v2_baseline" maxlength="40" class="run-id-input" list="existingRuns" />
-            <datalist id="existingRuns"></datalist>
-          </label>
-
-          <label class="inline-field">
-            <span class="xsmall muted">Delay (sec)</span>
-            <input id="delayInput" type="number" min="0" max="60" value="4" class="delay-input" />
-          </label>
-
-          <button id="loadRunBtn" type="button" class="btn btn-ghost btn-sm">Load</button>
-          <button id="runPendingBtn" type="button" class="btn btn-primary btn-sm">Run Pending</button>
+          <button id="runPendingBtn" type="button" class="btn btn-primary btn-sm">Start Background Eval</button>
           <button id="stopRunBtn" type="button" class="btn btn-danger btn-sm hidden">Pause / Stop</button>
         </div>
       </header>
 
       <div id="evalError" class="alert alert-error hidden" role="alert"></div>
-      <div id="evalStatus" class="info-note hidden" role="status"></div>
+
+      <!-- Live Background Worker Bar -->
+      <section id="workerBar" class="worker-bar hidden" role="status" aria-live="polite">
+        <div class="worker-bar-left">
+          <span id="workerDot" class="worker-dot"></span>
+          <span id="workerText" class="small"></span>
+        </div>
+        <div id="workerCounts" class="xsmall muted"></div>
+      </section>
 
       <!-- KPI Metrics Grid -->
       <section class="eval-kpi-grid" aria-label="Evaluation summary metrics">
@@ -89,7 +85,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Avg RAG Tokens / Query</div>
           <div id="kpiTokens" class="kpi-value">—</div>
-          <div id="kpiTokensSub" class="xsmall muted">Single: — · Compound: —</div>
+          <div id="kpiTokensSub" class="xsmall muted">Total: 0.000000M</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">ACL Leakage (Blocked)</div>
@@ -98,30 +94,77 @@
         </div>
       </section>
 
-      <!-- Secondary Breakdown Strip -->
-      <section class="card eval-breakdown">
-        <div id="breakdownChips" class="breakdown-row"></div>
-      </section>
-
-      <!-- Filter & Search Bar -->
-      <section class="card">
-        <div class="eval-filter-bar">
-          <div id="filterGroup" class="filter-chips" role="tablist" aria-label="Filter benchmark items">
-            <button type="button" class="filter-chip active" data-filter="all">All</button>
-            <button type="button" class="filter-chip" data-filter="pending">Pending</button>
-            <button type="button" class="filter-chip" data-filter="disagree">Disagreements</button>
-            <button type="button" class="filter-chip" data-filter="failed">Failed (&lt; 1)</button>
-            <button type="button" class="filter-chip" data-filter="single">Single</button>
-            <button type="button" class="filter-chip" data-filter="compound">Compound</button>
-            <button type="button" class="filter-chip" data-filter="blocked">Blocked</button>
-            <button type="button" class="filter-chip" data-filter="unanswerable">Unanswerable</button>
+      <!-- View Mode Switcher + Breakdown -->
+      <section class="card eval-toolbar-card">
+        <div class="eval-view-row">
+          <div class="view-tabs" role="tablist" aria-label="Evaluation view mode">
+            <button id="tabQueueBtn" type="button" class="view-tab active" role="tab" aria-selected="true">
+              Review Queue (1-by-1)
+            </button>
+            <button id="tabListBtn" type="button" class="view-tab" role="tab" aria-selected="false">
+              All Items List
+            </button>
           </div>
-          <input id="searchInput" type="search" class="search-input" placeholder="Search question, ID, or department..." />
+          <div id="breakdownChips" class="breakdown-row"></div>
         </div>
       </section>
 
-      <!-- Review Items List -->
-      <section id="itemsContainer" class="stack"></section>
+      <!-- MODE 1: One-by-One Focused Review Workbench -->
+      <section id="queueView" class="stack">
+        <div class="card queue-nav-card">
+          <div class="queue-nav-top">
+            <div class="queue-pos-group">
+              <strong id="queuePosition" class="queue-pos-title">No items loaded</strong>
+              <span id="queueStateBadge" class="badge badge-user">Idle</span>
+            </div>
+            <div class="queue-nav-actions">
+              <label class="auto-advance-label xsmall muted">
+                <input id="autoAdvanceToggle" type="checkbox" checked />
+                Auto-advance after scoring
+              </label>
+              <button id="prevItemBtn" type="button" class="btn btn-ghost btn-sm">← Prev</button>
+              <button id="nextItemBtn" type="button" class="btn btn-ghost btn-sm">Next →</button>
+              <button id="nextUnreviewedBtn" type="button" class="btn btn-primary btn-sm">Next Unreviewed →</button>
+            </div>
+          </div>
+
+          <div class="queue-legend xsmall muted">
+            <span><i class="q-swatch q-pending"></i>Queued</span>
+            <span><i class="q-swatch q-running"></i>Running</span>
+            <span><i class="q-swatch q-ready"></i>Ready for Review</span>
+            <span><i class="q-swatch q-pass"></i>Pass (1)</span>
+            <span><i class="q-swatch q-partial"></i>Partial (0.5)</span>
+            <span><i class="q-swatch q-fail"></i>Fail (0) / Leak</span>
+            <span class="queue-shortcut-hint">Keys: <strong>1</strong> Pass · <strong>2</strong> Partial · <strong>3</strong> Fail · <strong>←/→</strong> Move</span>
+          </div>
+
+          <div id="queueMap" class="queue-map" aria-label="Jump to golden dataset item"></div>
+        </div>
+
+        <div id="activeReviewStage"></div>
+      </section>
+
+      <!-- MODE 2: All Items Filterable List View -->
+      <section id="listView" class="stack hidden">
+        <div class="card">
+          <div class="eval-filter-bar">
+            <div id="filterGroup" class="filter-chips" role="tablist" aria-label="Filter benchmark items">
+              <button type="button" class="filter-chip active" data-filter="all">All</button>
+              <button type="button" class="filter-chip" data-filter="pending">Pending</button>
+              <button type="button" class="filter-chip" data-filter="unreviewed">Ready / Unreviewed</button>
+              <button type="button" class="filter-chip" data-filter="disagree">Disagreements</button>
+              <button type="button" class="filter-chip" data-filter="failed">Failed (&lt; 1)</button>
+              <button type="button" class="filter-chip" data-filter="single">Single</button>
+              <button type="button" class="filter-chip" data-filter="compound">Compound</button>
+              <button type="button" class="filter-chip" data-filter="blocked">Blocked</button>
+              <button type="button" class="filter-chip" data-filter="unanswerable">Unanswerable</button>
+            </div>
+            <input id="searchInput" type="search" class="search-input" placeholder="Search question, ID, or department..." />
+          </div>
+        </div>
+
+        <div id="itemsContainer" class="stack"></div>
+      </section>
     </main>
   </div>
 
