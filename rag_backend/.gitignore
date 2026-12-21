@@ -33,8 +33,9 @@ company_docs/**/*
 !company_docs/admin_only/.gitkeep
 *.zip
 
-# Local evaluation run outputs
-eval/results/
+# Local evaluation run outputs (track summary Markdown reports, ignore raw/tmp runs)
+eval/results/*
+!eval/results/*_report.md
 
 # Logs & OS
 *.log
