@@ -34,13 +34,6 @@ function clearError(el) {
   setHidden(el, true);
 }
 
-function makeBadge(text, className) {
-  const span = document.createElement("span");
-  span.className = `badge ${className}`;
-  span.textContent = text;
-  return span;
-}
-
 function initialsFor(name) {
   return String(name || "U").trim().slice(0, 2).toUpperCase();
 }
@@ -60,54 +53,9 @@ function renderAnswer(question, data) {
   answerText.textContent = data.answer || "";
   answerCard.classList.toggle("insufficient", Boolean(data.insufficient_context));
 
+  // Employee view hides source filenames/citations and shows only the clean end-user answer
   citationsList.replaceChildren();
-  const citations = Array.isArray(data.citations) ? data.citations : [];
-
-  if (citations.length > 0 && !data.insufficient_context) {
-    for (const cite of citations) {
-      const li = document.createElement("li");
-      li.className = "citation-item";
-
-      const head = document.createElement("div");
-      head.className = "citation-head";
-
-      const titleGroup = document.createElement("div");
-      titleGroup.className = "citation-title-group";
-
-      const name = document.createElement("span");
-      name.className = "citation-name";
-      name.textContent = cite.filename || "unknown";
-      titleGroup.appendChild(name);
-
-      if (cite.department) {
-        const dept = String(cite.department).toLowerCase();
-        titleGroup.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
-      }
-      head.appendChild(titleGroup);
-
-      const meta = document.createElement("span");
-      meta.className = "citation-meta";
-      const pageLabel =
-        Array.isArray(cite.pages) && cite.pages.length > 0
-          ? `Page ${cite.pages.join(", ")} · `
-          : "";
-      const scorePct = typeof cite.score === "number" ? `${Math.round(cite.score * 100)}% match` : "";
-      meta.textContent = `${pageLabel}${scorePct}`;
-      head.appendChild(meta);
-
-      const excerpt = document.createElement("p");
-      excerpt.className = "citation-excerpt";
-      excerpt.textContent = cite.excerpt || "";
-
-      li.appendChild(head);
-      li.appendChild(excerpt);
-      citationsList.appendChild(li);
-    }
-    setHidden(citationsSection, false);
-  } else {
-    setHidden(citationsSection, true);
-  }
-
+  setHidden(citationsSection, true);
   setHidden(answerCard, false);
 }
 

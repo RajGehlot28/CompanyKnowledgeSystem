@@ -242,6 +242,63 @@ class QdrantStore:
             )
         return hits
 
+    async def scroll_chunks_for_roles(
+        self,
+        role: str,
+        match_roles: list[str] | None = None,
+    ) -> list[SearchHit]:
+        """Fetch all authorized chunks for in-memory BM25 scoring (strictly ACL pre-filtered)."""
+        await self.ensure_collection()
+        effective_roles = match_roles if match_roles else (["admin"] if role == "admin" else ["all"])
+        role_filter = Filter(
+            must=[
+                FieldCondition(
+                    key="allowed_roles",
+                    match=MatchAny(any=effective_roles),
+                )
+            ]
+        )
+        hits: list[SearchHit] = []
+        offset = None
+        try:
+            while True:
+                points, offset = await self.client.scroll(
+                    collection_name=self.collection_name,
+                    scroll_filter=role_filter,
+                    limit=_SCROLL_BATCH_SIZE,
+                    offset=offset,
+                    with_payload=[
+                        "document_id",
+                        "filename",
+                        "department",
+                        "page",
+                        "chunk_index",
+                        "text",
+                    ],
+                    with_vectors=False,
+                )
+                for point in points:
+                    payload: dict[str, Any] = point.payload or {}
+                    text = str(payload.get("text", "")).strip()
+                    if not text:
+                        continue
+                    hits.append(
+                        SearchHit(
+                            text=text,
+                            document_id=str(payload.get("document_id", "")),
+                            filename=str(payload.get("filename", "unknown")),
+                            department=str(payload.get("department", "operations")),
+                            page=payload.get("page"),
+                            chunk_index=int(payload.get("chunk_index", 0)),
+                            score=0.0,
+                        )
+                    )
+                if offset is None:
+                    break
+        except Exception as exc:
+            raise VectorStoreError("Failed to fetch authorized chunks for hybrid search.") from exc
+        return hits
+
     def _payload_to_metadata(self, payload: dict[str, Any]) -> DocumentMetadata:
         roles = list(payload.get("allowed_roles", ["admin"]))
         return DocumentMetadata(

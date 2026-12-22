@@ -87,6 +87,7 @@ def make_test_settings() -> Settings:
         embedding_dimension=_DIM,
         chunk_size=250,
         chunk_overlap=40,
+        min_chunk_size=60,
         top_k=5,
         min_similarity_score=0.3,
         max_file_size_mb=1,

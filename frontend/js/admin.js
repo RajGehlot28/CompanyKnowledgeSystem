@@ -110,6 +110,7 @@ const saveMetaBtn = document.getElementById("saveMetaBtn");
 let allDocuments = [];
 let allUsers = [];
 let allDepartments = [];
+let cacheLoaded = { documents: false, users: false, departments: false };
 let currentAdminId = null;
 let editingDocId = null;
 let editingUserId = null;
@@ -166,8 +167,12 @@ function switchTab(tabName) {
   for (const [name, section] of Object.entries(tabSections)) {
     setHidden(section, name !== tabName);
   }
-  if (tabName === "users") {
-    loadUsers();
+  // Serve cached tab data instantly without triggering loaders on every switch
+  if (tabName === "documents" && !cacheLoaded.documents) {
+    loadDocuments({ silent: true });
+  } else if (tabName === "users") {
+    if (!cacheLoaded.departments) loadDepartments();
+    if (!cacheLoaded.users) loadUsers({ silent: true });
   }
 }
 
@@ -262,15 +267,18 @@ function renderDocuments() {
   setHidden(docsTableWrapper, false);
 }
 
-async function loadDocuments() {
+async function loadDocuments({ silent = false } = {}) {
   clearBanner(docsError);
-  setHidden(docsLoading, false);
-  setHidden(docsEmpty, true);
-  setHidden(docsTableWrapper, true);
+  if (!cacheLoaded.documents && !silent) {
+    setHidden(docsLoading, false);
+    setHidden(docsEmpty, true);
+    setHidden(docsTableWrapper, true);
+  }
 
   try {
-    const data = await window.Api.listDocuments();
+    const data = await window.Api.listDocuments(silent);
     allDocuments = Array.isArray(data.documents) ? data.documents : [];
+    cacheLoaded.documents = true;
     updateKpis(allDocuments);
     renderDocuments();
   } catch (err) {
@@ -485,6 +493,7 @@ async function loadDepartments() {
   try {
     const data = await window.Api.listDepartments();
     allDepartments = Array.isArray(data.departments) ? data.departments : [];
+    cacheLoaded.departments = true;
     syncDepartmentControls();
   } catch (err) {
     showBanner(deptsError, err.message || "Failed to load departments.");
@@ -523,19 +532,78 @@ function renderDepartments() {
     dateTd.textContent = formatDate(d.created_at);
     tr.appendChild(dateTd);
 
+    const actionTd = document.createElement("td");
+    const isProtected = d.name === "operations" || d.name === "executive";
+
+    if (isProtected) {
+      const note = document.createElement("span");
+      note.className = "muted xsmall";
+      note.textContent = "Protected";
+      actionTd.appendChild(note);
+    } else {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => handleDeleteDepartment(d, delBtn));
+      actionTd.appendChild(delBtn);
+    }
+    tr.appendChild(actionTd);
+
     deptsTableBody.appendChild(tr);
   }
 }
 
-// Users & Departments
-async function loadUsers() {
-  clearBanner(usersError);
-  setHidden(usersLoading, false);
-  setHidden(usersTableWrapper, true);
+async function handleDeleteDepartment(dept, btn) {
+  const label = dept.display_name || dept.name;
+  const users = Number(dept.user_count ?? 0);
+  const docs = Number(dept.document_count ?? 0);
+  const aclRefs = Number(dept.acl_ref_count ?? 0);
+  const inUse = users > 0 || docs > 0 || aclRefs > 0;
+
+  const message = inUse
+    ? `Delete existing department '${label}' (${dept.name})?\n\n` +
+      `• ${users} user(s) will be reassigned to Operations.\n` +
+      `• ${docs} document(s) will move to Operations.\n` +
+      `• '${dept.name}' will be removed from ${aclRefs} document ACL tag(s) (keeps admin & other tags only — no access leak).\n\n` +
+      `Changes sync to PostgreSQL and Qdrant.`
+    : `Delete department '${label}' (${dept.name})?`;
+
+  if (!window.confirm(message)) return;
+
+  clearBanner(deptsError);
+  clearBanner(deptsFeedback);
+  btn.disabled = true;
 
   try {
-    const data = await window.Api.listUsers();
+    const data = await window.Api.deleteDepartment(dept.name, inUse);
+    const extra = inUse
+      ? ` Reassigned ${data.reassigned_users} user(s) and updated ${data.updated_documents} document(s) in PostgreSQL & Qdrant.`
+      : "";
+    showBanner(deptsFeedback, `Deleted department '${label}'.${extra}`);
+    await Promise.all([
+      loadDepartments(),
+      loadUsers({ silent: true }),
+      loadDocuments({ silent: true }),
+    ]);
+  } catch (err) {
+    showBanner(deptsError, err.message || "Failed to delete department.");
+    btn.disabled = false;
+  }
+}
+
+// Users & Departments
+async function loadUsers({ silent = false } = {}) {
+  clearBanner(usersError);
+  if (!cacheLoaded.users && !silent) {
+    setHidden(usersLoading, false);
+    setHidden(usersTableWrapper, true);
+  }
+
+  try {
+    const data = await window.Api.listUsers(silent);
     allUsers = Array.isArray(data.users) ? data.users : [];
+    cacheLoaded.users = true;
     kpiUsers.textContent = String(allUsers.length);
     renderUsers(allUsers);
     updateSubTabMeta();

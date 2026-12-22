@@ -122,9 +122,43 @@ function createFakePostgresDb(seedUsers = []) {
         created_at: new Date().toISOString(),
         user_count: 0,
         document_count: 0,
+        acl_ref_count: 0,
       };
       departments.set(name, row);
       return row;
+    },
+    async getDepartmentUsage(name) {
+      const d = departments.get(String(name || "").toLowerCase());
+      if (!d) return null;
+      return {
+        name: d.name,
+        display_name: d.display_name,
+        is_document_only: d.is_document_only,
+        user_count: Array.from(users.values()).filter((u) => u.department === d.name).length,
+        document_count: Array.from(documents.values()).filter((doc) => doc.department === d.name).length,
+        acl_ref_count: Array.from(documents.values()).filter((doc) =>
+          (doc.allowed_roles || []).includes(d.name)
+        ).length,
+      };
+    },
+    async deleteDepartment(name) {
+      return departments.delete(String(name || "").toLowerCase());
+    },
+    async listDocumentsUsingDepartment(name) {
+      const target = String(name || "").toLowerCase();
+      return Array.from(documents.values()).filter(
+        (doc) => doc.department === target || (doc.allowed_roles || []).includes(target)
+      );
+    },
+    async reassignUsersDepartment(fromDept, toDept = "operations") {
+      let count = 0;
+      for (const u of users.values()) {
+        if (u.department === fromDept) {
+          u.department = toDept;
+          count += 1;
+        }
+      }
+      return count;
     },
     async createUser(email, passwordHash, role, department = "operations") {
       const normalized = email.toLowerCase();
@@ -519,6 +553,60 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     });
     assert.equal(aclRes.status, 200);
     assert.ok(aclRes.body.document.allowed_roles.includes("customer_success"));
+
+    // Delete guards: non-admin 403, protected 400, missing 404, in-use 409
+    assert.equal(
+      (await request(server, { method: "DELETE", path: "/api/departments/customer_success", headers: { Cookie: hrCookie } })).status,
+      403
+    );
+    assert.equal(
+      (await request(server, { method: "DELETE", path: "/api/departments/operations", headers: { Cookie: adminCookie } })).status,
+      400
+    );
+    assert.equal(
+      (await request(server, { method: "DELETE", path: "/api/departments/nonexistent", headers: { Cookie: adminCookie } })).status,
+      404
+    );
+    assert.equal(
+      (await request(server, { method: "DELETE", path: "/api/departments/customer_success", headers: { Cookie: adminCookie } })).status,
+      409
+    );
+
+    // Force-delete reassigns users to operations & strips deleted ACL tag without leaking to operations
+    const forceRes = await request(server, {
+      method: "DELETE",
+      path: "/api/departments/customer_success?force=true",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(forceRes.status, 200);
+    assert.equal(forceRes.body.deleted, true);
+    assert.equal(forceRes.body.reassigned_users, 1);
+    assert.equal(forceRes.body.updated_documents, 1);
+    const updatedDoc = (await database.listDocumentsForRoles(true, ["admin"])).find(
+      (d) => d.document_id === "doc-cs"
+    );
+    assert.equal(updatedDoc.department, "operations");
+    assert.deepEqual(updatedDoc.allowed_roles, ["admin"]);
+    const updatedUser = await database.findUserById(csUserId);
+    assert.equal(updatedUser.department, "operations");
+
+    // Unused department deletes cleanly and disappears from GET /api/departments
+    const tempDept = await request(server, {
+      method: "POST",
+      path: "/api/departments",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { name: "Temp Team" },
+    });
+    assert.equal(tempDept.status, 201);
+    const delRes = await request(server, {
+      method: "DELETE",
+      path: "/api/departments/temp_team",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.body.deleted, true);
+    const afterDepts = await request(server, { method: "GET", path: "/api/departments" });
+    assert.ok(!afterDepts.body.departments.some((d) => d.name === "temp_team"));
   });
 
   it("isolates documents by department ACL and syncs live PATCH updates", async () => {

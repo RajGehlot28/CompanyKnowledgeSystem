@@ -51,7 +51,8 @@ def test_pipeline_returns_grounded_answer_citations_and_is_stateless(
                 match_roles=["all", "sales"],
             )
             assert first.insufficient_context is False
-            assert "policy.txt" in first.answer
+            # Inline filename tag is stripped from end-user answer; citations carry the filename
+            assert "policy.txt" not in first.answer
             assert len(first.citations) == 1
             assert first.citations[0].filename == "policy.txt"
 
@@ -120,6 +121,7 @@ def test_clean_answer_formatting_strips_markdown_asterisks():
     assert not cleaned.startswith("* ")
     assert "`" not in cleaned
     assert "###" not in cleaned
-    assert "- Who to notify and when: Notify before 10:00 AM [employee_handbook.pdf]." in cleaned
+    assert "- Who to notify and when: Notify before 10:00 AM." in cleaned
     assert "- Doctor's note: Required after 3 consecutive sick days." in cleaned
+    assert "employee_handbook.pdf" not in cleaned
     assert "2 * 3 = 6" in cleaned

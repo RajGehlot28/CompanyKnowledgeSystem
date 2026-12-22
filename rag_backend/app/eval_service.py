@@ -472,6 +472,7 @@ class EvalService:
             "actual_answer": resp.answer,
             "citations": [c.model_dump() for c in resp.citations],
             "retrieved_sources": rag_metrics.retrieved_sources,
+            "sub_questions": rag_metrics.sub_questions,
             "insufficient_context": resp.insufficient_context,
             "abstained": abstained,
             "acl_leaked": acl_leaked,
