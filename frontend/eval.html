@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Golden Dataset Evaluation — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="evalShell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Evaluation Lab</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Evaluation navigation">
+        <a href="./admin-dashboard.html" class="nav-item nav-link">← Back to Admin Console</a>
+        <div class="nav-item active">Golden Dataset Eval</div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminEmail" class="user-name">admin@mail.com</div>
+            <div id="judgeModelLabel" class="sidebar-user-sub">Judge: gemini-3.5-flash-lite</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <main class="admin-content">
+      <header class="page-header">
+        <div>
+          <h1>Golden Dataset Review Workbench</h1>
+          <p class="muted small">
+            Review each query one by one while RAG + LLM judge evaluate the remaining questions in the background.
+          </p>
+        </div>
+
+        <div class="eval-controls">
+          <button id="runPendingBtn" type="button" class="btn btn-primary btn-sm">Start Background Eval</button>
+          <button id="stopRunBtn" type="button" class="btn btn-danger btn-sm hidden">Pause / Stop</button>
+        </div>
+      </header>
+
+      <div id="evalError" class="alert alert-error hidden" role="alert"></div>
+
+      <!-- Live Background Worker Bar -->
+      <section id="workerBar" class="worker-bar hidden" role="status" aria-live="polite">
+        <div class="worker-bar-left">
+          <span id="workerDot" class="worker-dot"></span>
+          <span id="workerText" class="small"></span>
+        </div>
+        <div id="workerCounts" class="xsmall muted"></div>
+      </section>
+
+      <!-- KPI Metrics Grid -->
+      <section class="eval-kpi-grid" aria-label="Evaluation summary metrics">
+        <div class="kpi-card">
+          <div class="kpi-label">LLM Strict Accuracy</div>
+          <div id="kpiLlmAcc" class="kpi-value">—</div>
+          <div id="kpiLlmSub" class="xsmall muted">0 / 0 evaluated</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Your Strict Accuracy</div>
+          <div id="kpiHumanAcc" class="kpi-value">—</div>
+          <div id="kpiHumanSub" class="xsmall muted">0 reviewed</div>
+        </div>
+        <div class="kpi-card kpi-card-accent">
+          <div class="kpi-label">Effective Accuracy</div>
+          <div id="kpiEffAcc" class="kpi-value">—</div>
+          <div id="kpiEffSub" class="xsmall muted">Your remark overrides LLM</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">LLM vs You Agreement</div>
+          <div id="kpiAgree" class="kpi-value">—</div>
+          <div id="kpiDisagreeSub" class="xsmall muted">0 disagreements</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg RAG Tokens / Query</div>
+          <div id="kpiTokens" class="kpi-value">—</div>
+          <div id="kpiTokensSub" class="xsmall muted">Total: 0.000000M</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">ACL Leakage (Blocked)</div>
+          <div id="kpiLeak" class="kpi-value">—</div>
+          <div id="kpiRetrievalSub" class="xsmall muted">Recall@K: — · MRR: —</div>
+        </div>
+      </section>
+
+      <!-- View Mode Switcher + Breakdown -->
+      <section class="card eval-toolbar-card">
+        <div class="eval-view-row">
+          <div class="view-tabs" role="tablist" aria-label="Evaluation view mode">
+            <button id="tabQueueBtn" type="button" class="view-tab active" role="tab" aria-selected="true">
+              Review Queue (1-by-1)
+            </button>
+            <button id="tabListBtn" type="button" class="view-tab" role="tab" aria-selected="false">
+              All Items List
+            </button>
+          </div>
+          <div id="breakdownChips" class="breakdown-row"></div>
+        </div>
+      </section>
+
+      <!-- MODE 1: One-by-One Focused Review Workbench -->
+      <section id="queueView" class="stack">
+        <div class="card queue-nav-card">
+          <div class="queue-nav-top">
+            <div class="queue-pos-group">
+              <strong id="queuePosition" class="queue-pos-title">No items loaded</strong>
+              <span id="queueStateBadge" class="badge badge-user">Idle</span>
+            </div>
+            <div class="queue-nav-actions">
+              <label class="auto-advance-label xsmall muted">
+                <input id="autoAdvanceToggle" type="checkbox" checked />
+                Auto-advance after scoring
+              </label>
+              <button id="prevItemBtn" type="button" class="btn btn-ghost btn-sm">← Prev</button>
+              <button id="nextItemBtn" type="button" class="btn btn-ghost btn-sm">Next →</button>
+              <button id="nextUnreviewedBtn" type="button" class="btn btn-primary btn-sm">Next Unreviewed →</button>
+            </div>
+          </div>
+
+          <div class="queue-legend xsmall muted">
+            <span><i class="q-swatch q-pending"></i>Queued</span>
+            <span><i class="q-swatch q-running"></i>Running</span>
+            <span><i class="q-swatch q-ready"></i>Ready for Review</span>
+            <span><i class="q-swatch q-pass"></i>Pass (1)</span>
+            <span><i class="q-swatch q-partial"></i>Partial (0.5)</span>
+            <span><i class="q-swatch q-fail"></i>Fail (0) / Leak</span>
+            <span class="queue-shortcut-hint">Keys: <strong>1</strong> Pass · <strong>2</strong> Partial · <strong>3</strong> Fail · <strong>←/→</strong> Move</span>
+          </div>
+
+          <div id="queueMap" class="queue-map" aria-label="Jump to golden dataset item"></div>
+        </div>
+
+        <div id="activeReviewStage"></div>
+      </section>
+
+      <!-- MODE 2: All Items Filterable List View -->
+      <section id="listView" class="stack hidden">
+        <div class="card">
+          <div class="eval-filter-bar">
+            <div id="filterGroup" class="filter-chips" role="tablist" aria-label="Filter benchmark items">
+              <button type="button" class="filter-chip active" data-filter="all">All</button>
+              <button type="button" class="filter-chip" data-filter="pending">Pending</button>
+              <button type="button" class="filter-chip" data-filter="unreviewed">Ready / Unreviewed</button>
+              <button type="button" class="filter-chip" data-filter="disagree">Disagreements</button>
+              <button type="button" class="filter-chip" data-filter="failed">Failed (&lt; 1)</button>
+              <button type="button" class="filter-chip" data-filter="single">Single</button>
+              <button type="button" class="filter-chip" data-filter="compound">Compound</button>
+              <button type="button" class="filter-chip" data-filter="blocked">Blocked</button>
+              <button type="button" class="filter-chip" data-filter="unanswerable">Unanswerable</button>
+            </div>
+            <input id="searchInput" type="search" class="search-input" placeholder="Search question, ID, or department..." />
+          </div>
+        </div>
+
+        <div id="itemsContainer" class="stack"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/eval.js"></script>
+</body>
+</html>

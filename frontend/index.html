@@ -3,105 +3,71 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Enterprise Knowledge Intelligence Platform</title>
+  <title>Knowledge Assistant — Enterprise Knowledge Platform</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
-  <!-- Authenticated Workspace -->
-  <div id="appView" class="workspace hidden">
+  <div id="appView" class="employee-shell hidden">
     <header class="topbar">
       <div class="topbar-brand">
-        <div class="brand-mark brand-mark-sm" aria-hidden="true">EK</div>
+        <div class="brand-mark" aria-hidden="true">EK</div>
         <div>
-          <h1 class="topbar-title">Enterprise Knowledge Platform</h1>
-          <p class="topbar-subtitle">Document-grounded Q&amp;A (V1)</p>
+          <div class="topbar-title">Enterprise Knowledge Platform</div>
+          <div class="topbar-subtitle">Employee Assistant · Document-Grounded Q&amp;A</div>
         </div>
       </div>
 
       <div class="topbar-user">
-        <span id="currentUserName" class="user-name"></span>
-        <span id="currentUserRole" class="role-badge"></span>
-        <button id="logoutBtn" type="button" class="btn btn-secondary">Logout</button>
+        <div id="userAvatar" class="avatar" aria-hidden="true">U</div>
+        <div class="user-meta">
+          <span id="currentUserName" class="user-name"></span>
+          <span class="xsmall muted">Authenticated session</span>
+        </div>
+        <span id="currentUserRole" class="badge badge-user">USER</span>
+        <span id="currentUserDept" class="badge badge-dept-operations">OPERATIONS</span>
+        <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm">Logout</button>
       </div>
     </header>
 
-    <main class="grid-layout">
-      <!-- Section 1: Knowledge Base Documents -->
-      <section class="card" aria-labelledby="docsHeading">
+    <!-- Chat-only workspace for employees -->
+    <main class="employee-chat-main">
+      <section class="card chat-card" aria-labelledby="qaHeading">
         <div class="card-header">
           <div>
-            <h2 id="docsHeading">Indexed Documents</h2>
-            <p class="muted small">Company documents ingested into Qdrant via backend script.</p>
-          </div>
-          <button id="refreshDocsBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
-        </div>
-
-        <div id="docsNotice" class="info-note">
-          Documents are added through the backend folder (<code>company_docs/</code>) and indexed once via <code>python ingest.py</code>.
-        </div>
-
-        <div id="docsError" class="alert alert-error hidden" role="alert"></div>
-        <div id="docsLoading" class="loading-row hidden">Loading documents...</div>
-
-        <div id="docsEmpty" class="empty-state hidden">
-          No documents available for your role yet.
-        </div>
-
-        <div id="docsTableWrapper" class="table-wrapper hidden">
-          <table class="docs-table">
-            <thead>
-              <tr>
-                <th>Filename</th>
-                <th>Type</th>
-                <th>Access</th>
-                <th>Chunks</th>
-                <th>Uploaded</th>
-                <th id="actionsHeader" class="col-actions hidden">Action</th>
-              </tr>
-            </thead>
-            <tbody id="docsTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Section 2: Question & Answer -->
-      <section class="card" aria-labelledby="qaHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="qaHeading">Question &amp; Answer</h2>
-            <p class="muted small">Each question is processed independently with no memory or conversation history.</p>
+            <h2 id="qaHeading">Ask Knowledge Assistant</h2>
+            <p id="chatSubtitle" class="muted small">Answers are grounded strictly in documents authorized for your department. Each question is independent.</p>
           </div>
         </div>
 
         <form id="askForm" class="stack-sm">
           <label class="field">
-            <span>Ask a question about your uploaded documents</span>
+            <span>Your Question</span>
             <textarea
               id="questionInput"
               rows="4"
               maxlength="2000"
-              placeholder="e.g., What is the remote work policy?"
+              placeholder="Ask anything covered by your authorized company documents..."
               required
             ></textarea>
           </label>
 
-          <div class="ask-actions">
-            <span id="charCount" class="muted small">0 / 2000</span>
+          <div class="ask-footer">
+            <span id="charCount" class="muted xsmall">0 / 2000</span>
             <button id="askBtn" type="submit" class="btn btn-primary">Submit Question</button>
           </div>
         </form>
 
         <div id="askError" class="alert alert-error hidden" role="alert"></div>
-        <div id="askLoading" class="loading-row hidden">Searching documents and generating answer...</div>
+        <div id="askLoading" class="loading-row hidden"><span class="spinner"></span>Searching authorized documents and generating answer...</div>
 
         <article id="answerCard" class="answer-card hidden" aria-live="polite">
-          <div class="answer-meta">
-            <span class="answer-label">Question</span>
+          <div>
+            <div class="answer-label">Question</div>
             <p id="askedQuestionText" class="asked-question"></p>
           </div>
 
-          <div class="answer-meta">
-            <span class="answer-label">Answer</span>
+          <div>
+            <div class="answer-label">Grounded Answer</div>
             <div id="answerText" class="answer-body"></div>
           </div>
 

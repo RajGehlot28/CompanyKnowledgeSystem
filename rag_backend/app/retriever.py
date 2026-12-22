@@ -1,4 +1,4 @@
-"""Basic vector similarity retriever (V1: no hybrid search or reranking)."""
+"""Basic vector similarity retriever with ACL pre-filtering."""
 
 from app.embedding_service import EmbeddingProvider
 from app.qdrant_store import QdrantStore, SearchHit
@@ -19,16 +19,22 @@ class VectorRetriever:
         self.top_k = top_k
         self.min_similarity_score = min_similarity_score
 
-    async def retrieve(self, question: str, role: str) -> list[SearchHit]:
-        """Return chunks above the similarity threshold accessible to role."""
+    async def retrieve(
+        self,
+        question: str,
+        role: str,
+        match_roles: list[str] | None = None,
+    ) -> list[SearchHit]:
+        """Return chunks above the similarity threshold accessible to caller ACL tags."""
         # step-1: embed user question
         query_vector = self.embedding_provider.embed_query(question)
 
-        # step-2: vector similarity search filtered by verified role
+        # step-2: vector similarity search pre-filtered by authorized ACL tags
         raw_hits = await self.vector_store.search(
             query_vector=query_vector,
             top_k=self.top_k,
             role=role,
+            match_roles=match_roles,
         )
 
         # step-3: drop weak matches so unrelated documents do not pollute context

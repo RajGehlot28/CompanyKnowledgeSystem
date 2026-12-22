@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Dashboard — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="adminShell" class="admin-shell hidden">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Admin Console</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <button id="navDocuments" type="button" class="nav-item active" data-tab="documents">
+          Documents &amp; ACLs
+        </button>
+        <button id="navUsers" type="button" class="nav-item" data-tab="users">
+          Users &amp; Departments
+        </button>
+        <button id="navAsk" type="button" class="nav-item" data-tab="ask">
+          Ask Knowledge AI
+        </button>
+        <a href="./eval.html" class="nav-item nav-link">
+          Golden Dataset Eval
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminUsername" class="user-name">admin@mail.com</div>
+            <div class="sidebar-user-sub">Full ACL Access</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <!-- Main Dashboard Content -->
+    <main class="admin-content">
+      <!-- Tab 1: Documents & ACLs -->
+      <section id="tabDocuments" class="stack">
+        <div class="page-header">
+          <div>
+            <h1>Documents &amp; Access Control</h1>
+            <p class="muted small">Upload company documents, manage metadata, and update Qdrant ACL permissions live.</p>
+          </div>
+          <button id="refreshDocsBtn" type="button" class="btn btn-ghost btn-sm">Refresh Inventory</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Documents</div>
+            <div id="kpiDocs" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Vector Chunks</div>
+            <div id="kpiChunks" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Admin-Only Docs</div>
+            <div id="kpiConfidential" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Registered Users</div>
+            <div id="kpiUsers" class="kpi-value">0</div>
+          </div>
+        </div>
+
+        <!-- Upload Panel -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Upload &amp; Tag New Documents</h2>
+              <p class="muted small">PDF, DOCX, and TXT files (multi-file supported). Duplicates are skipped via SHA-256 hash.</p>
+            </div>
+          </div>
+
+          <form id="uploadForm" class="upload-box">
+            <label class="field">
+              <span>Choose Files</span>
+              <input id="fileInput" type="file" accept=".pdf,.docx,.txt" multiple required />
+            </label>
+
+            <label class="field">
+              <span>Department</span>
+              <select id="uploadDepartment">
+                <option value="hr">HR</option>
+                <option value="sales">Sales</option>
+                <option value="legal">Legal</option>
+                <option value="finance">Finance</option>
+                <option value="engineering">Engineering</option>
+                <option value="marketing">Marketing</option>
+                <option value="operations">Operations</option>
+                <option value="executive">Executive</option>
+              </select>
+            </label>
+
+            <div class="field">
+              <span>Allowed Roles / Departments</span>
+              <div id="uploadRolesGroup" class="checkbox-group">
+                <label class="check-chip locked">
+                  <input type="checkbox" value="admin" checked disabled />
+                  <span>Admin (always)</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="all" checked />
+                  <span>All Employees</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="hr" />
+                  <span>HR</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="sales" />
+                  <span>Sales</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="legal" />
+                  <span>Legal</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="finance" />
+                  <span>Finance</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="engineering" />
+                  <span>Engineering</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="marketing" />
+                  <span>Marketing</span>
+                </label>
+                <label class="check-chip">
+                  <input type="checkbox" value="operations" />
+                  <span>Operations</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <button id="uploadBtn" type="submit" class="btn btn-primary">Upload &amp; Index Documents</button>
+            </div>
+          </form>
+
+          <div id="uploadStatus" class="status-list hidden" aria-live="polite"></div>
+        </div>
+
+        <!-- Document Inventory Table -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Document Inventory</h2>
+              <p class="muted small">Edit ACL permissions to update PostgreSQL and Qdrant immediately without re-embedding.</p>
+            </div>
+            <input id="docSearchInput" type="search" class="search-input" placeholder="Search documents..." />
+          </div>
+
+          <div id="docsFeedback" class="alert alert-success hidden" role="status"></div>
+          <div id="docsError" class="alert alert-error hidden" role="alert"></div>
+          <div id="docsLoading" class="loading-row hidden"><span class="spinner"></span>Loading documents...</div>
+          <div id="docsEmpty" class="empty-state hidden">No documents indexed yet. Upload files above to get started.</div>
+
+          <div id="docsTableWrapper" class="table-wrapper hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Filename</th>
+                  <th>Department</th>
+                  <th>Allowed Roles</th>
+                  <th>Chunks</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="docsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Users & Departments -->
+      <section id="tabUsers" class="stack hidden">
+        <div class="page-header">
+          <div>
+            <h1>Users &amp; Departments</h1>
+            <p class="muted small">Add or edit accounts, reset passwords, and create departments synced live to Document ACLs.</p>
+          </div>
+          <div class="eval-controls">
+            <button id="openAddUserBtn" type="button" class="btn btn-primary btn-sm">+ Add User</button>
+            <button id="refreshUsersBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+          </div>
+        </div>
+
+        <div class="card eval-toolbar-card">
+          <div class="eval-view-row">
+            <div class="view-tabs" role="tablist" aria-label="Users and departments view">
+              <button id="subTabUsersBtn" type="button" class="view-tab active" role="tab" aria-selected="true">
+                Users
+              </button>
+              <button id="subTabDeptsBtn" type="button" class="view-tab" role="tab" aria-selected="false">
+                Departments
+              </button>
+            </div>
+            <span id="usersSubCount" class="xsmall muted"></span>
+          </div>
+        </div>
+
+        <!-- Sub-view A: Users -->
+        <div id="usersSubView" class="card">
+          <div id="usersFeedback" class="alert alert-success hidden" role="status"></div>
+          <div id="usersError" class="alert alert-error hidden" role="alert"></div>
+          <div id="usersLoading" class="loading-row hidden"><span class="spinner"></span>Loading users...</div>
+
+          <div id="usersTableWrapper" class="table-wrapper hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Department</th>
+                  <th>Created</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Sub-view B: Departments -->
+        <div id="deptsSubView" class="card hidden">
+          <form id="addDeptForm" class="dept-add-bar">
+            <label class="field dept-add-field">
+              <span>New Department Name</span>
+              <input id="newDeptName" type="text" minlength="2" maxlength="40" placeholder="e.g. Product, Customer Success, Security" required />
+            </label>
+            <button id="addDeptBtn" type="submit" class="btn btn-primary">+ Add Department</button>
+          </form>
+
+          <p class="xsmall muted">
+            New departments appear automatically in Upload &amp; Tag Documents, Edit ACL Permissions, User assignments, and Employee Sign Up.
+          </p>
+
+          <div id="deptsFeedback" class="alert alert-success hidden" role="status"></div>
+          <div id="deptsError" class="alert alert-error hidden" role="alert"></div>
+
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Key (Slug)</th>
+                  <th>Display Name</th>
+                  <th>Scope</th>
+                  <th>Users</th>
+                  <th>Documents</th>
+                  <th>Created</th>
+                </tr>
+              </thead>
+              <tbody id="deptsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Admin Ask AI -->
+      <section id="tabAsk" class="stack hidden">
+        <div class="page-header">
+          <div>
+            <h1>Ask Knowledge Assistant</h1>
+            <p class="muted small">Query across all company documents, including confidential admin records (stateless, cited).</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <form id="askForm" class="stack-sm">
+            <label class="field">
+              <span>Your Question</span>
+              <textarea
+                id="questionInput"
+                rows="4"
+                maxlength="2000"
+                placeholder="e.g., What is the FY2026 company ARR target or VP salary band?"
+                required
+              ></textarea>
+            </label>
+
+            <div class="ask-footer">
+              <span id="charCount" class="muted xsmall">0 / 2000</span>
+              <button id="askBtn" type="submit" class="btn btn-amber">Submit Question</button>
+            </div>
+          </form>
+
+          <div id="askError" class="alert alert-error hidden" role="alert"></div>
+          <div id="askLoading" class="loading-row hidden"><span class="spinner"></span>Searching all documents and generating answer...</div>
+
+          <article id="answerCard" class="answer-card hidden" aria-live="polite">
+            <div>
+              <div class="answer-label">Question</div>
+              <p id="askedQuestionText" class="asked-question"></p>
+            </div>
+
+            <div>
+              <div class="answer-label">Grounded Answer</div>
+              <div id="answerText" class="answer-body"></div>
+            </div>
+
+            <div id="citationsSection" class="citations-section hidden">
+              <h3>Source Citations</h3>
+              <ul id="citationsList" class="citations-list"></ul>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Edit Document ACL Modal -->
+  <div id="editModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="editModalTitle">Edit Document Permissions</h3>
+          <p id="editModalFilename" class="muted small"></p>
+        </div>
+        <button id="closeModalBtn" type="button" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+
+      <form id="editForm" class="stack-sm">
+        <label class="field">
+          <span>Department</span>
+          <select id="editDepartment">
+            <option value="hr">HR</option>
+            <option value="sales">Sales</option>
+            <option value="legal">Legal</option>
+            <option value="finance">Finance</option>
+            <option value="engineering">Engineering</option>
+            <option value="marketing">Marketing</option>
+            <option value="operations">Operations</option>
+            <option value="executive">Executive</option>
+          </select>
+        </label>
+
+        <div class="field">
+          <span>Allowed Roles / Departments</span>
+          <div id="editRolesGroup" class="checkbox-group">
+            <label class="check-chip locked">
+              <input type="checkbox" value="admin" checked disabled />
+              <span>Admin (always)</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="all" />
+              <span>All Employees</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="hr" />
+              <span>HR</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="sales" />
+              <span>Sales</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="legal" />
+              <span>Legal</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="finance" />
+              <span>Finance</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="engineering" />
+              <span>Engineering</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="marketing" />
+              <span>Marketing</span>
+            </label>
+            <label class="check-chip">
+              <input type="checkbox" value="operations" />
+              <span>Operations</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="editError" class="alert alert-error hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <button id="cancelModalBtn" type="button" class="btn btn-ghost">Cancel</button>
+          <button id="saveMetaBtn" type="submit" class="btn btn-primary">Save Permissions</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add User Modal -->
+  <div id="addUserModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addUserModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="addUserModalTitle">Add New User</h3>
+          <p class="muted small">Create an employee or admin account directly.</p>
+        </div>
+        <button id="closeAddUserBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Close modal">✕</button>
+      </div>
+
+      <form id="addUserForm" class="stack" autocomplete="off">
+        <label class="field">
+          <span>Email Address</span>
+          <input id="newUserEmail" type="email" maxlength="254" placeholder="name@company.com" required />
+        </label>
+
+        <div class="form-grid-2">
+          <label class="field">
+            <span>Role</span>
+            <select id="newUserRole">
+              <option value="user" selected>Employee (user)</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Department</span>
+            <select id="newUserDepartment"></select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Password</span>
+          <input id="newUserPassword" type="password" minlength="8" maxlength="128" placeholder="Minimum 8 characters" required />
+        </label>
+
+        <div id="addUserError" class="alert alert-error hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <button id="cancelAddUserBtn" type="button" class="btn btn-ghost">Cancel</button>
+          <button id="createUserBtn" type="submit" class="btn btn-primary">Create User</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit User Modal -->
+  <div id="editUserModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editUserModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="editUserModalTitle">Edit User Account</h3>
+          <p id="editUserSubtitle" class="muted small"></p>
+        </div>
+        <button id="closeEditUserBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Close modal">✕</button>
+      </div>
+
+      <form id="editUserForm" class="stack" autocomplete="off">
+        <label class="field">
+          <span>Email Address</span>
+          <input id="editUserEmail" type="email" maxlength="254" required />
+        </label>
+
+        <label class="field">
+          <span>Department</span>
+          <select id="editUserDepartment"></select>
+        </label>
+
+        <label class="field">
+          <span>New Password (optional)</span>
+          <input id="editUserPassword" type="password" minlength="8" maxlength="128" placeholder="Leave blank to keep current password" />
+        </label>
+
+        <p class="xsmall muted">Setting a new password signs that user out of all active sessions.</p>
+
+        <div id="editUserError" class="alert alert-error hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <button id="cancelEditUserBtn" type="button" class="btn btn-ghost">Cancel</button>
+          <button id="saveUserBtn" type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/admin.js"></script>
+</body>
+</html>

@@ -10,6 +10,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 VALID_ROLES: FrozenSet[str] = frozenset({"admin", "user"})
+EMPLOYEE_DEPARTMENTS: FrozenSet[str] = frozenset(
+    {"hr", "sales", "legal", "finance", "engineering", "marketing", "operations"}
+)
+VALID_DEPARTMENTS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"executive"}
+VALID_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"admin", "all"}
+EMPLOYEE_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"all"}
+RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
+    {"admin", "all", "general", "user", "public", "internal", "confidential", "system", "none"}
+)
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "I couldn't find sufficient information in the uploaded documents to answer this question."
@@ -74,6 +83,7 @@ class Settings:
     llm_temperature: float = 0.0
     llm_max_tokens: int = 1024
     llm_timeout_seconds: int = 30
+    eval_judge_model: str = "gemini-3.5-flash-lite"
 
     # Ingestion & retrieval parameters
     chunk_size: int = 1000
@@ -151,6 +161,10 @@ def load_settings() -> Settings:
         llm_temperature=_get_float("LLM_TEMPERATURE", 0.0, minimum=0.0, maximum=2.0),
         llm_max_tokens=_get_int("LLM_MAX_TOKENS", 1024, minimum=64),
         llm_timeout_seconds=_get_int("LLM_TIMEOUT_SECONDS", 30, minimum=5),
+        eval_judge_model=os.getenv(
+            "EVAL_JUDGE_MODEL",
+            os.getenv("LLM_MODEL", "gemini-3.5-flash-lite"),
+        ).strip(),
         chunk_size=_get_int("CHUNK_SIZE", 1000, minimum=100),
         chunk_overlap=_get_int("CHUNK_OVERLAP", 150, minimum=0),
         top_k=_get_int("TOP_K", 5, minimum=1),

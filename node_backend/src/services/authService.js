@@ -7,13 +7,80 @@ const {
   hashSessionToken,
 } = require("./passwordService");
 
-const USERNAME_RE = /^[A-Za-z0-9._-]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEPT_SLUG_RE = /^[a-z][a-z0-9_]{1,30}$/;
+const RESERVED_DEPARTMENTS = new Set([
+  "admin",
+  "all",
+  "general",
+  "user",
+  "public",
+  "internal",
+  "confidential",
+  "system",
+  "none",
+]);
+const EMPLOYEE_DEPARTMENTS = new Set([
+  "hr",
+  "sales",
+  "legal",
+  "finance",
+  "engineering",
+  "marketing",
+  "operations",
+]);
+const DOCUMENT_DEPARTMENTS = new Set([
+  ...EMPLOYEE_DEPARTMENTS,
+  "executive",
+]);
+const VALID_ACL_TAGS = new Set([...EMPLOYEE_DEPARTMENTS, "admin", "all"]);
+
+function normalizeDepartmentInput(rawName) {
+  const display = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (display.length < 2 || display.length > 40) {
+    throw new AuthError("Department name must be between 2 and 40 characters.", 400);
+  }
+  const slug = display
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!DEPT_SLUG_RE.test(slug) || RESERVED_DEPARTMENTS.has(slug) || slug === "executive") {
+    throw new AuthError(
+      "Invalid or reserved department name. Use letters/numbers (2-31 chars slug).",
+      400
+    );
+  }
+  return { name: slug, displayName: display };
+}
 
 class AuthError extends Error {
   constructor(message, statusCode = 400) {
     super(message);
     this.statusCode = statusCode;
   }
+}
+
+function normalizeEmail(rawEmail) {
+  return String(rawEmail || "").trim().toLowerCase();
+}
+
+function computeEffectiveAllowedRoles(role, department) {
+  if (role === "admin") {
+    return ["admin"];
+  }
+  const dept = DEPT_SLUG_RE.test(department || "") ? department : "operations";
+  return ["all", dept];
+}
+
+function formatUser(user) {
+  const department = DEPT_SLUG_RE.test(user.department || "") ? user.department : "operations";
+  return {
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    department,
+    allowed_roles: computeEffectiveAllowedRoles(user.role, department),
+  };
 }
 
 class AuthService {
@@ -23,7 +90,6 @@ class AuthService {
   }
 
   async _issueSession(user) {
-    // Store only the SHA-256 hash of the session token in PostgreSQL
     const token = generateSessionToken();
     const tokenHash = hashSessionToken(token);
     const expiresAt = new Date(Date.now() + this.sessionTtlMs).toISOString();
@@ -31,38 +97,42 @@ class AuthService {
 
     return {
       token,
-      user: {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-      },
+      user: formatUser(user),
     };
   }
 
-  async signupEmployee(username, password) {
-    const cleanUsername = String(username || "").trim();
-    if (cleanUsername.length < 3 || cleanUsername.length > 50 || !USERNAME_RE.test(cleanUsername)) {
-      throw new AuthError(
-        "Username must be 3-50 characters and contain only letters, numbers, '.', '_', or '-'.",
-        400
-      );
+  async signupEmployee(rawEmail, password, department) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      throw new AuthError("Please enter a valid email address.", 400);
     }
     if (typeof password !== "string" || password.length < 8 || password.length > 128) {
       throw new AuthError("Password must be between 8 and 128 characters.", 400);
     }
 
-    const existing = await this.database.findUserByUsername(cleanUsername);
+    const cleanDept = String(department || "").trim().toLowerCase();
+    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+    if (!validDept) {
+      throw new AuthError("Please select a valid department.", 400);
+    }
+
+    const existing = await this.database.findUserByEmail(email);
     if (existing) {
-      throw new AuthError("An account with that username already exists.", 409);
+      throw new AuthError("An account with that email already exists.", 409);
     }
 
     let user;
     try {
       // Public signup always assigns the 'user' (employee) role — never admin
-      user = await this.database.createUser(cleanUsername, hashPassword(password), "user");
+      user = await this.database.createUser(
+        email,
+        hashPassword(password),
+        "user",
+        cleanDept
+      );
     } catch (err) {
       if (err && err.code === "23505") {
-        throw new AuthError("An account with that username already exists.", 409);
+        throw new AuthError("An account with that email already exists.", 409);
       }
       throw err;
     }
@@ -70,13 +140,13 @@ class AuthService {
     return this._issueSession(user);
   }
 
-  async login(username, password, portal = null) {
-    const cleanUsername = String(username || "").trim();
-    if (!cleanUsername || typeof password !== "string" || password.length === 0) {
+  async login(rawEmail, password, portal = null) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || typeof password !== "string" || password.length === 0) {
       return null;
     }
 
-    const user = await this.database.findUserByUsername(cleanUsername);
+    const user = await this.database.findUserByEmail(email);
     if (!user) {
       return null;
     }
@@ -86,7 +156,6 @@ class AuthService {
       return null;
     }
 
-    // Enforce separation between Admin Login and Employee Login pages
     if (portal === "admin" && user.role !== "admin") {
       throw new AuthError("This login page is for administrators only.", 403);
     }
@@ -119,17 +188,114 @@ class AuthService {
       return null;
     }
 
-    // Fetch authoritative user info and role directly from PostgreSQL using user_id
     const user = await this.database.findUserById(session.user_id);
     if (!user) {
       await this.database.deleteSession(tokenHash);
       return null;
     }
 
+    return formatUser(user);
+  }
+
+  async getAuthoritativeContext(userId) {
+    const user = await this.database.findUserById(userId);
+    if (!user) {
+      return null;
+    }
+    return formatUser(user);
+  }
+
+  async createUserByAdmin({ email: rawEmail, password, role = "user", department }) {
+    const email = normalizeEmail(rawEmail);
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      throw new AuthError("Please enter a valid email address.", 400);
+    }
+    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+      throw new AuthError("Password must be between 8 and 128 characters.", 400);
+    }
+    const cleanRole = String(role || "user").trim().toLowerCase();
+    if (cleanRole !== "user" && cleanRole !== "admin") {
+      throw new AuthError("Role must be 'user' or 'admin'.", 400);
+    }
+
+    const cleanDept = String(department || "operations").trim().toLowerCase();
+    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+    if (!validDept) {
+      throw new AuthError("Please select a valid department.", 400);
+    }
+
+    const existing = await this.database.findUserByEmail(email);
+    if (existing) {
+      throw new AuthError("An account with that email already exists.", 409);
+    }
+
+    try {
+      return await this.database.createUser(email, hashPassword(password), cleanRole, cleanDept);
+    } catch (err) {
+      if (err && err.code === "23505") {
+        throw new AuthError("An account with that email already exists.", 409);
+      }
+      throw err;
+    }
+  }
+
+  async updateUserByAdmin(userId, { email: rawEmail, password, department }, actorUserId) {
+    const target = await this.database.findUserById(userId);
+    if (!target) {
+      throw new AuthError("User not found.", 404);
+    }
+
+    const patch = {};
+    let passwordChanged = false;
+
+    if (rawEmail !== undefined) {
+      const email = normalizeEmail(rawEmail);
+      if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+        throw new AuthError("Please enter a valid email address.", 400);
+      }
+      if (email !== target.email.toLowerCase()) {
+        const existing = await this.database.findUserByEmail(email);
+        if (existing && existing.id !== userId) {
+          throw new AuthError("Another account already uses that email.", 409);
+        }
+        patch.email = email;
+      }
+    }
+
+    if (password !== undefined && String(password).length > 0) {
+      if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+        throw new AuthError("New password must be between 8 and 128 characters.", 400);
+      }
+      patch.passwordHash = hashPassword(password);
+      passwordChanged = true;
+    }
+
+    if (department !== undefined) {
+      const cleanDept = String(department || "").trim().toLowerCase();
+      const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
+      if (!validDept) {
+        throw new AuthError("Invalid department.", 400);
+      }
+      patch.department = cleanDept;
+    }
+
+    let updated;
+    try {
+      updated = await this.database.updateUserByAdmin(userId, patch);
+    } catch (err) {
+      if (err && err.code === "23505") {
+        throw new AuthError("Another account already uses that email.", 409);
+      }
+      throw err;
+    }
+
+    if (passwordChanged) {
+      await this.database.deleteUserSessions(userId);
+    }
+
     return {
-      id: user.id,
-      username: user.username,
-      role: user.role,
+      user: updated,
+      reauthRequired: Boolean(passwordChanged && userId === actorUserId),
     };
   }
 
@@ -138,4 +304,14 @@ class AuthService {
   }
 }
 
-module.exports = { AuthService, AuthError };
+module.exports = {
+  AuthService,
+  AuthError,
+  EMPLOYEE_DEPARTMENTS,
+  DOCUMENT_DEPARTMENTS,
+  VALID_ACL_TAGS,
+  DEPT_SLUG_RE,
+  RESERVED_DEPARTMENTS,
+  normalizeDepartmentInput,
+  computeEffectiveAllowedRoles,
+};

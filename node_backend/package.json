@@ -6,6 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
+    "sync-docs": "node src/db/syncFromRag.js",
     "test": "node --test"
   },
   "engines": {
