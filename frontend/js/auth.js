@@ -3,20 +3,18 @@
 const portal = document.body.dataset.portal || "employee";
 const portalSubtitle = document.getElementById("portalSubtitle");
 
-// Toggle tabs (present on employee.html only)
 const showLoginTab = document.getElementById("showLoginTab");
 const showSignupTab = document.getElementById("showSignupTab");
 
-// Login form
 const loginForm = document.getElementById("loginForm");
-const loginUsername = document.getElementById("loginUsername");
+const loginEmail = document.getElementById("loginEmail");
 const loginPassword = document.getElementById("loginPassword");
 const loginBtn = document.getElementById("loginBtn");
 const loginError = document.getElementById("loginError");
 
-// Signup form (present on employee.html only)
 const signupForm = document.getElementById("signupForm");
-const signupUsername = document.getElementById("signupUsername");
+const signupEmail = document.getElementById("signupEmail");
+const signupDepartment = document.getElementById("signupDepartment");
 const signupPassword = document.getElementById("signupPassword");
 const signupConfirmPassword = document.getElementById("signupConfirmPassword");
 const signupBtn = document.getElementById("signupBtn");
@@ -38,6 +36,10 @@ function clearError(el) {
   setHidden(el, true);
 }
 
+function dashboardForRole(role) {
+  return role === "admin" ? "./admin-dashboard.html" : "./index.html";
+}
+
 function switchMode(mode) {
   if (!showLoginTab || !showSignupTab || !signupForm) return;
   const isSignup = mode === "signup";
@@ -54,11 +56,11 @@ function switchMode(mode) {
 
   if (portalSubtitle) {
     portalSubtitle.textContent = isSignup
-      ? "Create an employee account to query authorized company documents."
-      : "Sign in to ask questions grounded in company documents.";
+      ? "Choose your department to access authorized company documents."
+      : "Sign in to ask grounded questions over your department documents.";
   }
 
-  (isSignup ? signupUsername : loginUsername).focus();
+  (isSignup ? signupEmail : loginEmail).focus();
 }
 
 if (showLoginTab && showSignupTab) {
@@ -72,9 +74,9 @@ loginForm.addEventListener("submit", async (event) => {
   loginBtn.disabled = true;
 
   try {
-    await window.Api.login(loginUsername.value.trim(), loginPassword.value, portal);
+    const data = await window.Api.login(loginEmail.value.trim(), loginPassword.value, portal);
     loginPassword.value = "";
-    window.location.replace("./index.html");
+    window.location.replace(dashboardForRole(data.user.role));
   } catch (err) {
     showError(loginError, err.message || "Sign in failed.");
   } finally {
@@ -87,7 +89,8 @@ if (signupForm) {
     event.preventDefault();
     clearError(signupError);
 
-    const username = signupUsername.value.trim();
+    const email = signupEmail.value.trim();
+    const department = signupDepartment ? signupDepartment.value : "hr";
     const password = signupPassword.value;
     const confirmPassword = signupConfirmPassword.value;
 
@@ -98,10 +101,10 @@ if (signupForm) {
 
     signupBtn.disabled = true;
     try {
-      await window.Api.signup(username, password);
+      const data = await window.Api.signup(email, password, department);
       signupPassword.value = "";
       signupConfirmPassword.value = "";
-      window.location.replace("./index.html");
+      window.location.replace(dashboardForRole(data.user.role));
     } catch (err) {
       showError(signupError, err.message || "Sign up failed.");
     } finally {
@@ -110,14 +113,38 @@ if (signupForm) {
   });
 }
 
-// Redirect to workspace immediately if a valid session already exists
 async function redirectIfAuthenticated() {
   try {
-    await window.Api.getCurrentUser();
-    window.location.replace("./index.html");
+    const data = await window.Api.getCurrentUser();
+    window.location.replace(dashboardForRole(data.user.role));
   } catch {
-    loginUsername.focus();
+    loginEmail.focus();
   }
 }
 
+async function loadSignupDepartments() {
+  if (!signupDepartment) return;
+  try {
+    const data = await window.Api.listDepartments();
+    const depts = (Array.isArray(data.departments) ? data.departments : []).filter(
+      (d) => !d.is_document_only
+    );
+    if (depts.length === 0) return;
+    const prev = signupDepartment.value;
+    signupDepartment.replaceChildren();
+    for (const d of depts) {
+      const opt = document.createElement("option");
+      opt.value = d.name;
+      opt.textContent = d.display_name || d.name.toUpperCase();
+      signupDepartment.appendChild(opt);
+    }
+    if (depts.some((d) => d.name === prev)) {
+      signupDepartment.value = prev;
+    }
+  } catch {
+    // Keep built-in fallback <option> list if backend is temporarily unreachable
+  }
+}
+
+loadSignupDepartments();
 redirectIfAuthenticated();

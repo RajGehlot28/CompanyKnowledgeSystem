@@ -7,11 +7,16 @@ const logger = require("../logger");
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
-  username TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  department TEXT NOT NULL DEFAULT 'operations',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe idempotent migrations for existing V1/V2 databases
+ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'operations';
+ALTER TABLE users ALTER COLUMN department SET DEFAULT 'operations';
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -20,8 +25,93 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS documents (
+  document_id TEXT PRIMARY KEY,
+  filename TEXT NOT NULL,
+  file_type TEXT NOT NULL,
+  department TEXT NOT NULL CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive')),
+  allowed_roles TEXT[] NOT NULL,
+  chunk_count INTEGER NOT NULL DEFAULT 0,
+  content_hash TEXT UNIQUE,
+  uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_documents_allowed_roles ON documents USING GIN(allowed_roles);
+`;
+
+const MIGRATE_GENERAL_DEPT_SQL = `
+UPDATE users SET department = 'operations' WHERE department = 'general';
+UPDATE documents SET department = 'operations' WHERE department = 'general';
+UPDATE documents
+  SET allowed_roles = array_remove(allowed_roles, 'general')
+  WHERE 'general' = ANY(allowed_roles);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'documents_department_check'
+  ) THEN
+    ALTER TABLE documents DROP CONSTRAINT documents_department_check;
+  END IF;
+  ALTER TABLE documents ADD CONSTRAINT documents_department_check
+    CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive'));
+END $$;
+`;
+
+const MIGRATE_DROP_SENSITIVITY_SQL = `
+ALTER TABLE documents DROP COLUMN IF EXISTS sensitivity;
+`;
+
+const MIGRATE_DYNAMIC_DEPARTMENTS_SQL = `
+CREATE TABLE IF NOT EXISTS departments (
+  name TEXT PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_]{1,30}$'),
+  display_name TEXT NOT NULL,
+  is_document_only BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO departments (name, display_name, is_document_only) VALUES
+  ('hr', 'HR', FALSE),
+  ('sales', 'Sales', FALSE),
+  ('legal', 'Legal', FALSE),
+  ('finance', 'Finance', FALSE),
+  ('engineering', 'Engineering', FALSE),
+  ('marketing', 'Marketing', FALSE),
+  ('operations', 'Operations', FALSE),
+  ('executive', 'Executive', TRUE)
+ON CONFLICT (name) DO NOTHING;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'documents_department_check') THEN
+    ALTER TABLE documents DROP CONSTRAINT documents_department_check;
+  END IF;
+  ALTER TABLE documents ADD CONSTRAINT documents_department_check
+    CHECK (department ~ '^[a-z][a-z0-9_]{1,30}$');
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_department_check') THEN
+    ALTER TABLE users DROP CONSTRAINT users_department_check;
+  END IF;
+  ALTER TABLE users ADD CONSTRAINT users_department_check
+    CHECK (department ~ '^[a-z][a-z0-9_]{1,30}$');
+END $$;
+`;
+
+const MIGRATE_USERNAME_TO_EMAIL_SQL = `
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'username'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'email'
+  ) THEN
+    ALTER TABLE users RENAME COLUMN username TO email;
+  END IF;
+END $$;
 `;
 
 function resolveSslOption(config) {
@@ -37,7 +127,6 @@ function resolveSslOption(config) {
     rejectUnauthorized: Boolean(config.dbSslRejectUnauthorized),
   };
   if (config.dbSslCa) {
-    // Allow PEM newlines passed via env var (\n escaped)
     sslOptions.ca = config.dbSslCa.replace(/\\n/g, "\n");
     sslOptions.rejectUnauthorized = true;
   }
@@ -59,7 +148,6 @@ function buildPoolConfig(config) {
 
   if (config.databaseUrl) {
     return {
-      // Remove sslmode from URL so our explicit ssl config is not overridden by pg
       connectionString: ssl ? stripSslModeParam(config.databaseUrl) : config.databaseUrl,
       ssl,
       max: config.dbPoolMax,
@@ -87,37 +175,152 @@ function buildPoolConfig(config) {
   };
 }
 
+function deriveAccessLevel(allowedRoles) {
+  const set = new Set(allowedRoles || []);
+  if (set.size === 0 || (set.size === 1 && set.has("admin"))) {
+    return "admin_only";
+  }
+  if (set.has("all")) {
+    return "all";
+  }
+  return "department";
+}
+
+function formatDocumentRow(row) {
+  const allowedRoles = Array.isArray(row.allowed_roles) ? row.allowed_roles : ["admin"];
+  return {
+    document_id: row.document_id,
+    filename: row.filename,
+    file_type: row.file_type,
+    department: row.department,
+    allowed_roles: allowedRoles,
+    access_level: deriveAccessLevel(allowedRoles),
+    chunk_count: row.chunk_count,
+    upload_timestamp: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    uploaded_by: row.uploaded_by,
+  };
+}
+
 class AppDatabase {
   constructor(pool) {
     this.pool = pool;
   }
 
   async initialize() {
+    await this.pool.query(MIGRATE_USERNAME_TO_EMAIL_SQL);
     await this.pool.query(SCHEMA_SQL);
+    await this.pool.query(MIGRATE_GENERAL_DEPT_SQL);
+    await this.pool.query(MIGRATE_DROP_SENSITIVITY_SQL);
+    await this.pool.query(MIGRATE_DYNAMIC_DEPARTMENTS_SQL);
   }
 
-  async findUserByUsername(username) {
+  async findUserByEmail(email) {
     const { rows } = await this.pool.query(
-      "SELECT id, username, password_hash, role, created_at FROM users WHERE username = $1",
-      [username]
+      "SELECT id, email, password_hash, role, department, created_at FROM users WHERE LOWER(email) = LOWER($1)",
+      [email]
     );
     return rows[0] || null;
   }
 
   async findUserById(userId) {
     const { rows } = await this.pool.query(
-      "SELECT id, username, role, created_at FROM users WHERE id = $1",
+      "SELECT id, email, role, department, created_at FROM users WHERE id = $1",
       [userId]
     );
     return rows[0] || null;
   }
 
   async getUserRoleById(userId) {
-    const { rows } = await this.pool.query(
-      "SELECT role FROM users WHERE id = $1",
-      [userId]
-    );
+    const { rows } = await this.pool.query("SELECT role FROM users WHERE id = $1", [userId]);
     return rows[0] ? rows[0].role : null;
+  }
+
+  async listUsers() {
+    const { rows } = await this.pool.query(
+      "SELECT id, email, role, department, created_at FROM users ORDER BY id ASC"
+    );
+    return rows;
+  }
+
+  async updateUserDepartment(userId, department) {
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET department = $1
+       WHERE id = $2
+       RETURNING id, email, role, department, created_at`,
+      [department, userId]
+    );
+    return rows[0] || null;
+  }
+
+  async updateUserByAdmin(userId, { email, passwordHash, department }) {
+    const setClauses = [];
+    const params = [];
+
+    if (email !== undefined) {
+      params.push(email.toLowerCase());
+      setClauses.push(`email = $${params.length}`);
+    }
+    if (passwordHash !== undefined) {
+      params.push(passwordHash);
+      setClauses.push(`password_hash = $${params.length}`);
+    }
+    if (department !== undefined) {
+      params.push(department);
+      setClauses.push(`department = $${params.length}`);
+    }
+    if (setClauses.length === 0) {
+      return this.findUserById(userId);
+    }
+
+    params.push(userId);
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET ${setClauses.join(", ")}
+       WHERE id = $${params.length}
+       RETURNING id, email, role, department, created_at`,
+      params
+    );
+    return rows[0] || null;
+  }
+
+  async deleteUserSessions(userId) {
+    await this.pool.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+  }
+
+  async listDepartments() {
+    const { rows } = await this.pool.query(
+      `SELECT
+         d.name,
+         d.display_name,
+         d.is_document_only,
+         d.created_at,
+         (SELECT COUNT(*)::int FROM users u WHERE u.department = d.name) AS user_count,
+         (SELECT COUNT(*)::int FROM documents doc WHERE doc.department = d.name) AS document_count
+       FROM departments d
+       ORDER BY d.is_document_only ASC, d.display_name ASC`
+    );
+    return rows;
+  }
+
+  async hasDepartment(name, { allowDocumentOnly = false } = {}) {
+    const { rows } = await this.pool.query(
+      allowDocumentOnly
+        ? "SELECT 1 FROM departments WHERE name = $1"
+        : "SELECT 1 FROM departments WHERE name = $1 AND is_document_only = FALSE",
+      [name]
+    );
+    return rows.length > 0;
+  }
+
+  async createDepartment(name, displayName, isDocumentOnly = false) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO departments (name, display_name, is_document_only, created_at)
+       VALUES ($1, $2, $3, NOW())
+       RETURNING name, display_name, is_document_only, created_at, 0::int AS user_count, 0::int AS document_count`,
+      [name, displayName, Boolean(isDocumentOnly)]
+    );
+    return rows[0] || null;
   }
 
   async countUsers() {
@@ -125,12 +328,23 @@ class AppDatabase {
     return rows[0] ? rows[0].count : 0;
   }
 
-  async createUser(username, passwordHash, role) {
+  async createUser(email, passwordHash, role, department = "operations") {
     const { rows } = await this.pool.query(
-      `INSERT INTO users (username, password_hash, role, created_at)
-       VALUES ($1, $2, $3, NOW())
-       RETURNING id, username, role, created_at`,
-      [username, passwordHash, role]
+      `INSERT INTO users (email, password_hash, role, department, created_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       RETURNING id, email, role, department, created_at`,
+      [email.toLowerCase(), passwordHash, role, department]
+    );
+    return rows[0] || null;
+  }
+
+  async updateAdminCredentials(oldEmails, newEmail, newPasswordHash) {
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET email = $1, password_hash = $2
+       WHERE role = 'admin' AND (LOWER(email) = ANY($3::text[]))
+       RETURNING id, email, role, department`,
+      [newEmail.toLowerCase(), newPasswordHash, oldEmails.map((e) => e.toLowerCase())]
     );
     return rows[0] || null;
   }
@@ -159,6 +373,77 @@ class AppDatabase {
     await this.pool.query("DELETE FROM sessions WHERE expires_at <= NOW()");
   }
 
+  async upsertDocument(doc, uploadedByUserId = null) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO documents (
+         document_id, filename, file_type, department,
+         allowed_roles, chunk_count, content_hash, uploaded_by, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9)
+       ON CONFLICT (document_id) DO UPDATE SET
+         department = EXCLUDED.department,
+         allowed_roles = EXCLUDED.allowed_roles,
+         chunk_count = EXCLUDED.chunk_count
+       RETURNING document_id, filename, file_type, department,
+                 allowed_roles, chunk_count, content_hash, uploaded_by, created_at`,
+      [
+        doc.document_id,
+        doc.filename,
+        doc.file_type,
+        doc.department || "operations",
+        doc.allowed_roles || ["admin"],
+        doc.chunk_count || 0,
+        doc.content_hash || null,
+        uploadedByUserId,
+        doc.upload_timestamp || new Date().toISOString(),
+      ]
+    );
+    return formatDocumentRow(rows[0]);
+  }
+
+  async listDocumentsForRoles(isAdmin, allowedRoles) {
+    if (isAdmin) {
+      const { rows } = await this.pool.query(
+        `SELECT document_id, filename, file_type, department,
+                allowed_roles, chunk_count, uploaded_by, created_at
+         FROM documents
+         ORDER BY created_at DESC`
+      );
+      return rows.map(formatDocumentRow);
+    }
+
+    const { rows } = await this.pool.query(
+      `SELECT document_id, filename, file_type, department,
+              allowed_roles, chunk_count, uploaded_by, created_at
+       FROM documents
+       WHERE allowed_roles && $1::text[]
+       ORDER BY created_at DESC`,
+      [allowedRoles]
+    );
+    return rows.map(formatDocumentRow);
+  }
+
+  async updateDocumentMetadata(documentId, { department, allowedRoles }) {
+    const { rows } = await this.pool.query(
+      `UPDATE documents
+       SET department = $1,
+           allowed_roles = $2::text[]
+       WHERE document_id = $3
+       RETURNING document_id, filename, file_type, department,
+                 allowed_roles, chunk_count, uploaded_by, created_at`,
+      [department, allowedRoles, documentId]
+    );
+    return rows[0] ? formatDocumentRow(rows[0]) : null;
+  }
+
+  async deleteDocumentRecord(documentId) {
+    const { rowCount } = await this.pool.query(
+      "DELETE FROM documents WHERE document_id = $1",
+      [documentId]
+    );
+    return rowCount > 0;
+  }
+
   async close() {
     await this.pool.end();
   }
@@ -171,7 +456,7 @@ async function seedDefaultUsers(database, config) {
   }
 
   const isProd = config.nodeEnv === "production";
-  const adminPassword = config.seedAdminPassword || (isProd ? "" : "Admin@12345");
+  const adminPassword = config.seedAdminPassword || (isProd ? "" : "admin@123");
   const userPassword = config.seedUserPassword || (isProd ? "" : "User@12345");
 
   if (!adminPassword || !userPassword) {
@@ -187,8 +472,8 @@ async function seedDefaultUsers(database, config) {
     );
   }
 
-  await database.createUser(config.seedAdminUsername, hashPassword(adminPassword), "admin");
-  await database.createUser(config.seedUserUsername, hashPassword(userPassword), "user");
+  await database.createUser(config.seedAdminEmail, hashPassword(adminPassword), "admin", "operations");
+  await database.createUser(config.seedUserEmail, hashPassword(userPassword), "user", "operations");
   logger.info("Initialized default admin and user accounts in PostgreSQL database.");
 }
 
@@ -196,7 +481,6 @@ async function createDatabase(config) {
   const poolConfig = buildPoolConfig(config);
   const pool = new Pool(poolConfig);
 
-  // Fail fast if credentials or network access are misconfigured
   await pool.query("SELECT 1");
 
   const database = new AppDatabase(pool);
@@ -213,4 +497,5 @@ module.exports = {
   AppDatabase,
   buildPoolConfig,
   resolveSslOption,
+  deriveAccessLevel,
 };

@@ -6,10 +6,16 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 import zipfile
 
-from app.config import ALLOWED_EXTENSIONS
+import json
+
+from app.config import (
+    ALLOWED_EXTENSIONS,
+    RESERVED_DEPARTMENT_SLUGS,
+)
 from app.exceptions import ValidationError
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_DEPT_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 _MAX_FILENAME_LENGTH = 150
 _MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB zip-bomb guard
 
@@ -105,11 +111,102 @@ def validate_upload(raw_filename: str | None, data: bytes, max_bytes: int) -> tu
     return safe_name, extension, content_hash
 
 
-def resolve_allowed_roles(access_level: str) -> tuple[str, list[str]]:
-    """Map upload access level to normalized level and allowed role list."""
+def validate_department(department: str | None) -> str:
+    """Validate document department slug (accepts dynamic departments created by admin)."""
+    normalized = (department or "").strip().lower()
+    if (
+        not normalized
+        or not _DEPT_SLUG_RE.match(normalized)
+        or normalized in (RESERVED_DEPARTMENT_SLUGS - {"executive"})
+    ):
+        raise ValidationError(
+            f"Invalid department '{normalized}'. Use 2-31 lowercase letters, numbers, or '_'."
+        )
+    return normalized
+
+
+def parse_allowed_roles_input(raw_value: str | list[str] | None) -> list[str]:
+    """Parse allowed_roles provided as list, JSON array string, or comma-separated string."""
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, list):
+        return [str(item) for item in raw_value]
+    text = raw_value.strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if not isinstance(parsed, list):
+                raise ValidationError("allowed_roles JSON value must be a list.")
+            return [str(item) for item in parsed]
+        except json.JSONDecodeError as exc:
+            raise ValidationError("allowed_roles contains invalid JSON.") from exc
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def normalize_allowed_roles(raw_roles: str | list[str] | None) -> list[str]:
+    """Validate ACL tags and ensure 'admin' is always included."""
+    items = parse_allowed_roles_input(raw_roles)
+    cleaned: set[str] = {"admin"}
+    for item in items:
+        tag = item.strip().lower()
+        if not tag:
+            continue
+        if tag in {"admin", "all"}:
+            cleaned.add(tag)
+            continue
+        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+            raise ValidationError(f"Invalid ACL role '{tag}'.")
+        cleaned.add(tag)
+    return sorted(cleaned)
+
+
+def validate_caller_match_roles(role: str, raw_roles: str | list[str] | None) -> list[str]:
+    """Compute effective Qdrant MatchAny tags for the authenticated caller."""
+    if role == "admin":
+        return ["admin"]
+    items = parse_allowed_roles_input(raw_roles)
+    if not items:
+        return ["all"]
+    cleaned: set[str] = set()
+    for item in items:
+        tag = item.strip().lower()
+        if tag == "admin":
+            raise ValidationError("Non-admin callers cannot request admin ACL access.")
+        if tag == "all":
+            cleaned.add("all")
+            continue
+        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+            raise ValidationError(f"Invalid access tag '{tag}'.")
+        cleaned.add(tag)
+    if not cleaned:
+        return ["all"]
+    return sorted(cleaned)
+
+
+def derive_access_level(allowed_roles: list[str]) -> str:
+    """Derive a compact display access level from normalized allowed_roles."""
+    role_set = set(allowed_roles)
+    if role_set <= {"admin"}:
+        return "admin_only"
+    if "all" in role_set:
+        return "all"
+    return "department"
+
+
+def resolve_allowed_roles(
+    access_level: str,
+    raw_allowed_roles: str | list[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Resolve explicit allowed_roles or fall back to legacy V1 access_level."""
+    if raw_allowed_roles is not None and parse_allowed_roles_input(raw_allowed_roles):
+        normalized_roles = normalize_allowed_roles(raw_allowed_roles)
+        return derive_access_level(normalized_roles), normalized_roles
+
     normalized = (access_level or "all").strip().lower()
     if normalized == "all":
-        return "all", ["admin", "user"]
+        return "all", ["admin", "all"]
     if normalized == "admin_only":
         return "admin_only", ["admin"]
-    raise ValidationError("Invalid access_level. Use 'all' or 'admin_only'.")
+    raise ValidationError("Invalid access_level. Use 'all', 'admin_only', or provide allowed_roles.")
