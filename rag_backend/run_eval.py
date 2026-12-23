@@ -23,9 +23,10 @@ from app.llm_service import create_llm_provider
 from app.logger import configure_logging
 from app.qdrant_store import QdrantStore
 from app.rag_pipeline import RAGPipeline
+from app.reranker import create_reranker
 from app.retriever import VectorRetriever
 
-DEFAULT_BEFORE_RUN_ID = "before_v3_hybrid_rerank_decomp"
+DEFAULT_RUN_ID = "after_v3_hybrid_rerank_decomp"
 
 
 def _fmt_pct(value: float | None) -> str:
@@ -146,15 +147,25 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
     embeddings = create_embedding_provider(settings)
     store = QdrantStore.from_settings(settings)
     try:
+        reranker = create_reranker(settings)
         retriever = VectorRetriever(
             embedding_provider=embeddings,
             vector_store=store,
             top_k=settings.top_k,
             min_similarity_score=settings.min_similarity_score,
+            use_hybrid_search=settings.use_hybrid_search,
+            candidate_k=settings.candidate_k,
+            reranker=reranker,
+            rerank_top_k=settings.rerank_top_k,
         )
         rag_llm = create_llm_provider(settings)
         judge_llm = create_llm_provider(settings, model_override=settings.eval_judge_model)
-        pipeline = RAGPipeline(retriever=retriever, llm_provider=rag_llm)
+        pipeline = RAGPipeline(
+            retriever=retriever,
+            llm_provider=rag_llm,
+            enable_query_decomposition=settings.enable_query_decomposition,
+            max_sub_questions=settings.max_sub_questions,
+        )
 
         latest_summary = run_data["summary"]
         for idx, item in enumerate(targets, start=1):
@@ -197,7 +208,7 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--run-id",
-        default=DEFAULT_BEFORE_RUN_ID,
+        default=DEFAULT_RUN_ID,
         help="Filename stem inside rag_backend/eval/results/ (default: %(default)s)",
     )
     parser.add_argument(

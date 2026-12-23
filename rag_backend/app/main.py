@@ -15,6 +15,7 @@ from app.llm_service import LLMProvider, create_llm_provider
 from app.logger import configure_logging, get_logger
 from app.qdrant_store import QdrantStore
 from app.rag_pipeline import RAGPipeline
+from app.reranker import Reranker, create_reranker
 from app.retriever import VectorRetriever
 from app.schemas import (
     AskRequest,
@@ -40,6 +41,7 @@ def create_app(
     llm_provider: LLMProvider | None = None,
     judge_llm_provider: LLMProvider | None = None,
     eval_service: EvalService | None = None,
+    reranker: Reranker | None = None,
 ) -> FastAPI:
     """Create and wire the FastAPI app (injectable dependencies for tests)."""
     active_settings = settings or load_settings()
@@ -47,6 +49,7 @@ def create_app(
 
     active_embeddings = embedding_provider or create_embedding_provider(active_settings)
     active_store = vector_store or QdrantStore.from_settings(active_settings)
+    active_reranker = reranker if reranker is not None else create_reranker(active_settings)
     active_llm = llm_provider
     active_judge_llm = judge_llm_provider
     active_eval_service = eval_service or EvalService()
@@ -71,6 +74,10 @@ def create_app(
         vector_store=active_store,
         top_k=active_settings.top_k,
         min_similarity_score=active_settings.min_similarity_score,
+        use_hybrid_search=active_settings.use_hybrid_search,
+        candidate_k=active_settings.candidate_k,
+        reranker=active_reranker,
+        rerank_top_k=active_settings.rerank_top_k,
     )
     ingestion_service = IngestionService(
         settings=active_settings,
@@ -211,7 +218,12 @@ def create_app(
                 raise ValidationError("Allowed roles mismatch between header and body.")
             match_roles = body_roles
 
-        pipeline = RAGPipeline(retriever=retriever, llm_provider=_get_llm())
+        pipeline = RAGPipeline(
+            retriever=retriever,
+            llm_provider=_get_llm(),
+            enable_query_decomposition=active_settings.enable_query_decomposition,
+            max_sub_questions=active_settings.max_sub_questions,
+        )
         return await pipeline.ask(
             question=cleaned,
             role=caller.role,
@@ -235,7 +247,12 @@ def create_app(
         request: EvalRunItemRequest,
         _: Role = Depends(get_admin_role),
     ):
-        pipeline = RAGPipeline(retriever=retriever, llm_provider=_get_llm())
+        pipeline = RAGPipeline(
+            retriever=retriever,
+            llm_provider=_get_llm(),
+            enable_query_decomposition=active_settings.enable_query_decomposition,
+            max_sub_questions=active_settings.max_sub_questions,
+        )
         return await active_eval_service.run_item(
             run_id=run_id,
             item_id=request.item_id,

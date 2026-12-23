@@ -78,11 +78,14 @@ class IngestionService:
         # step-3: extract text in memory (never write or execute untrusted uploads)
         sections = extract_text(data, extension)
 
-        # step-4: split extracted sections into configurable overlapping chunks
+        # step-4: semantically chunk extracted sections with min/max size guards
         chunks = chunk_sections(
             sections=sections,
             chunk_size=self.settings.chunk_size,
             chunk_overlap=self.settings.chunk_overlap,
+            min_chunk_size=self.settings.min_chunk_size,
+            embed_fn=self.embedding_provider.embed_texts,
+            similarity_threshold=self.settings.semantic_similarity_threshold,
         )
         if not chunks:
             raise AppError("Document produced no usable text chunks.", status_code=422)

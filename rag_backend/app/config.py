@@ -51,6 +51,18 @@ def _get_float(name: str, default: float, minimum: float = 0.0, maximum: float =
     return value
 
 
+def _get_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"Environment variable {name} must be a boolean.")
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable runtime settings for the RAG service."""
@@ -85,10 +97,20 @@ class Settings:
     llm_timeout_seconds: int = 30
     eval_judge_model: str = "gemini-3.5-flash-lite"
 
-    # Ingestion & retrieval parameters
+    # Ingestion & retrieval parameters (V3 semantic chunking, hybrid RRF, reranking, decomposition)
     chunk_size: int = 1000
     chunk_overlap: int = 150
+    min_chunk_size: int = 250
+    semantic_similarity_threshold: float = 0.55
     top_k: int = 5
+    candidate_k: int = 15
+    rerank_top_k: int = 5
+    use_hybrid_search: bool = True
+    reranker_provider: str = "cross_encoder"  # cross_encoder | none
+    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rerank_min_score: float = -8.0
+    enable_query_decomposition: bool = True
+    max_sub_questions: int = 5
     min_similarity_score: float = 0.25
     max_file_size_mb: int = 10
     max_files_per_upload: int = 10
@@ -103,8 +125,14 @@ class Settings:
     def validate(self) -> None:
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE.")
+        if self.min_chunk_size >= self.chunk_size:
+            raise ValueError("MIN_CHUNK_SIZE must be smaller than CHUNK_SIZE.")
+        if self.rerank_top_k > self.candidate_k:
+            raise ValueError("RERANK_TOP_K must be <= CANDIDATE_K.")
         if self.embedding_provider not in {"sentence_transformers", "openai"}:
             raise ValueError("EMBEDDING_PROVIDER must be 'sentence_transformers' or 'openai'.")
+        if self.reranker_provider not in {"cross_encoder", "none"}:
+            raise ValueError("RERANKER_PROVIDER must be 'cross_encoder' or 'none'.")
         if self.llm_provider not in {"gemini", "groq", "openai", "openai_compatible"}:
             raise ValueError(
                 "LLM_PROVIDER must be 'gemini', 'groq', 'openai', or 'openai_compatible'."
@@ -145,10 +173,13 @@ def load_settings() -> Settings:
         internal_api_key=internal_api_key,
         qdrant_url=os.getenv("QDRANT_URL", "").strip(),
         qdrant_api_key=qdrant_api_key,
-        qdrant_local_path=os.getenv(
-            "QDRANT_LOCAL_PATH",
-            str(Path(__file__).resolve().parent.parent / "qdrant_storage"),
-        ).strip(),
+        qdrant_local_path=str(
+            (
+                Path(__file__).resolve().parent.parent / os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()
+            ).resolve()
+            if not Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()).is_absolute()
+            else Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip())
+        ),
         qdrant_collection=os.getenv("QDRANT_COLLECTION", "enterprise_knowledge").strip(),
         embedding_provider=os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower(),
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip(),
@@ -167,7 +198,21 @@ def load_settings() -> Settings:
         ).strip(),
         chunk_size=_get_int("CHUNK_SIZE", 1000, minimum=100),
         chunk_overlap=_get_int("CHUNK_OVERLAP", 150, minimum=0),
+        min_chunk_size=_get_int("MIN_CHUNK_SIZE", 250, minimum=50),
+        semantic_similarity_threshold=_get_float(
+            "SEMANTIC_SIMILARITY_THRESHOLD", 0.55, minimum=0.0, maximum=1.0
+        ),
         top_k=_get_int("TOP_K", 5, minimum=1),
+        candidate_k=_get_int("CANDIDATE_K", 15, minimum=1),
+        rerank_top_k=_get_int("RERANK_TOP_K", 5, minimum=1),
+        use_hybrid_search=_get_bool("USE_HYBRID_SEARCH", True),
+        reranker_provider=os.getenv("RERANKER_PROVIDER", "cross_encoder").strip().lower(),
+        reranker_model=os.getenv(
+            "RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+        ).strip(),
+        rerank_min_score=_get_float("RERANK_MIN_SCORE", -8.0, minimum=-50.0, maximum=50.0),
+        enable_query_decomposition=_get_bool("ENABLE_QUERY_DECOMPOSITION", True),
+        max_sub_questions=_get_int("MAX_SUB_QUESTIONS", 5, minimum=2),
         min_similarity_score=_get_float("MIN_SIMILARITY_SCORE", 0.25, minimum=0.0, maximum=1.0),
         max_file_size_mb=_get_int("MAX_FILE_SIZE_MB", 10, minimum=1),
         max_files_per_upload=_get_int("MAX_FILES_PER_UPLOAD", 10, minimum=1),
