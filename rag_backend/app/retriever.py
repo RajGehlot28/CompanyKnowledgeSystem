@@ -96,7 +96,7 @@ class VectorRetriever:
         use_hybrid_search: bool = False,
         candidate_k: int = 15,
         reranker: Reranker | None = None,
-        rerank_top_k: int = 3,
+        rerank_top_k: int = 5,
     ) -> None:
         self.embedding_provider = embedding_provider
         self.vector_store = vector_store

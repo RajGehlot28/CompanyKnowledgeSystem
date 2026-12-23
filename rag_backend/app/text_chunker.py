@@ -1,4 +1,4 @@
-"""Configurable fixed-size and semantic text chunking with min/max size guards."""
+"""Semantic text chunking with min/max size guards (single V3 chunking strategy)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ _UNIT_SPLIT_RE = re.compile(r"(?:\n\s*\n+|(?<=[.!?])\s+(?=[A-Z0-9#\"']))")
 
 @dataclass(frozen=True)
 class TextChunk:
-    """Single chunk ready for embedding and vector storage."""
+    """Single semantic chunk ready for embedding and vector storage."""
 
     text: str
     chunk_index: int
@@ -24,7 +24,7 @@ class TextChunk:
 
 
 def _find_split_point(text: str, start: int, end: int) -> int:
-    """Prefer splitting on paragraph, newline, or whitespace near the window end."""
+    """Prefer splitting on paragraph, newline, sentence, or whitespace near the max guard."""
     window = text[start:end]
     search_floor = len(window) // 2
 
@@ -35,39 +35,31 @@ def _find_split_point(text: str, start: int, end: int) -> int:
     return end
 
 
-def chunk_text(text: str, chunk_size: int = 1000, chunk_overlap: int = 150) -> list[str]:
-    """Split a single text string into overlapping character-window chunks."""
-    if chunk_size < 1:
-        raise ValueError("chunk_size must be positive.")
-    if chunk_overlap < 0 or chunk_overlap >= chunk_size:
-        raise ValueError("chunk_overlap must be >= 0 and smaller than chunk_size.")
-
+def _split_oversized_unit(text: str, max_chunk_size: int, chunk_overlap: int) -> list[str]:
+    """Internal max-size guard for a single giant block exceeding max_chunk_size."""
     cleaned = text.strip()
-    if not cleaned:
-        return []
-    if len(cleaned) <= chunk_size:
-        return [cleaned]
+    if len(cleaned) <= max_chunk_size:
+        return [cleaned] if cleaned else []
 
-    chunks: list[str] = []
+    pieces: list[str] = []
     start = 0
     text_len = len(cleaned)
 
     while start < text_len:
-        end = min(start + chunk_size, text_len)
+        end = min(start + max_chunk_size, text_len)
         if end < text_len:
             end = _find_split_point(cleaned, start, end)
 
         piece = cleaned[start:end].strip()
         if piece:
-            chunks.append(piece)
+            pieces.append(piece)
 
         if end >= text_len:
             break
 
-        next_start = max(end - chunk_overlap, start + 1)
-        start = next_start
+        start = max(end - chunk_overlap, start + 1)
 
-    return chunks
+    return pieces
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -80,14 +72,14 @@ def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 
 
 def _split_semantic_units(text: str, max_chunk_size: int, chunk_overlap: int) -> list[str]:
-    """Split text into clean paragraph/sentence units, capping oversized blocks safely."""
+    """Break text into paragraph/sentence units, enforcing max_chunk_size on giant lines."""
     raw_units = [u.strip() for u in _UNIT_SPLIT_RE.split(text.strip()) if u.strip()]
     units: list[str] = []
     for unit in raw_units:
         if len(unit) <= max_chunk_size:
             units.append(unit)
         else:
-            units.extend(chunk_text(unit, chunk_size=max_chunk_size, chunk_overlap=chunk_overlap))
+            units.extend(_split_oversized_unit(unit, max_chunk_size, chunk_overlap))
     return units
 
 
@@ -171,30 +163,22 @@ def chunk_sections(
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
     min_chunk_size: int = 250,
-    use_semantic: bool = False,
     embed_fn: EmbedTextsFn | None = None,
     similarity_threshold: float = 0.55,
 ) -> list[TextChunk]:
-    """Chunk extracted sections while keeping page numbers and sequential indices."""
+    """Semantically chunk extracted sections while keeping page numbers and sequential indices."""
     all_chunks: list[TextChunk] = []
     chunk_index = 0
 
     for section in sections:
-        if use_semantic:
-            pieces = semantic_chunk_text(
-                section.text,
-                embed_fn=embed_fn,
-                max_chunk_size=chunk_size,
-                min_chunk_size=min_chunk_size,
-                chunk_overlap=chunk_overlap,
-                similarity_threshold=similarity_threshold,
-            )
-        else:
-            pieces = chunk_text(
-                section.text,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
+        pieces = semantic_chunk_text(
+            section.text,
+            embed_fn=embed_fn,
+            max_chunk_size=chunk_size,
+            min_chunk_size=min_chunk_size,
+            chunk_overlap=chunk_overlap,
+            similarity_threshold=similarity_threshold,
+        )
         for piece in pieces:
             all_chunks.append(
                 TextChunk(text=piece, chunk_index=chunk_index, page=section.page)

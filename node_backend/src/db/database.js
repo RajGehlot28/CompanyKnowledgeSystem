@@ -418,6 +418,13 @@ class AppDatabase {
   }
 
   async upsertDocument(doc, uploadedByUserId = null) {
+    // Clean up stale document_id if a full Qdrant re-ingest assigned a new UUID for the same hash
+    if (doc.content_hash) {
+      await this.pool.query(
+        "DELETE FROM documents WHERE content_hash = $1 AND document_id <> $2",
+        [doc.content_hash, doc.document_id]
+      );
+    }
     const { rows } = await this.pool.query(
       `INSERT INTO documents (
          document_id, filename, file_type, department,

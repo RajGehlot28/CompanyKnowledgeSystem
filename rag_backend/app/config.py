@@ -101,11 +101,10 @@ class Settings:
     chunk_size: int = 1000
     chunk_overlap: int = 150
     min_chunk_size: int = 250
-    use_semantic_chunking: bool = True
     semantic_similarity_threshold: float = 0.55
     top_k: int = 5
     candidate_k: int = 15
-    rerank_top_k: int = 3
+    rerank_top_k: int = 5
     use_hybrid_search: bool = True
     reranker_provider: str = "cross_encoder"  # cross_encoder | none
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -174,10 +173,13 @@ def load_settings() -> Settings:
         internal_api_key=internal_api_key,
         qdrant_url=os.getenv("QDRANT_URL", "").strip(),
         qdrant_api_key=qdrant_api_key,
-        qdrant_local_path=os.getenv(
-            "QDRANT_LOCAL_PATH",
-            str(Path(__file__).resolve().parent.parent / "qdrant_storage"),
-        ).strip(),
+        qdrant_local_path=str(
+            (
+                Path(__file__).resolve().parent.parent / os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()
+            ).resolve()
+            if not Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()).is_absolute()
+            else Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip())
+        ),
         qdrant_collection=os.getenv("QDRANT_COLLECTION", "enterprise_knowledge").strip(),
         embedding_provider=os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower(),
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip(),
@@ -197,13 +199,12 @@ def load_settings() -> Settings:
         chunk_size=_get_int("CHUNK_SIZE", 1000, minimum=100),
         chunk_overlap=_get_int("CHUNK_OVERLAP", 150, minimum=0),
         min_chunk_size=_get_int("MIN_CHUNK_SIZE", 250, minimum=50),
-        use_semantic_chunking=_get_bool("USE_SEMANTIC_CHUNKING", True),
         semantic_similarity_threshold=_get_float(
             "SEMANTIC_SIMILARITY_THRESHOLD", 0.55, minimum=0.0, maximum=1.0
         ),
         top_k=_get_int("TOP_K", 5, minimum=1),
         candidate_k=_get_int("CANDIDATE_K", 15, minimum=1),
-        rerank_top_k=_get_int("RERANK_TOP_K", 3, minimum=1),
+        rerank_top_k=_get_int("RERANK_TOP_K", 5, minimum=1),
         use_hybrid_search=_get_bool("USE_HYBRID_SEARCH", True),
         reranker_provider=os.getenv("RERANKER_PROVIDER", "cross_encoder").strip().lower(),
         reranker_model=os.getenv(
