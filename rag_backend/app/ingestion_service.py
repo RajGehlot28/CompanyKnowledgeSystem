@@ -78,18 +78,13 @@ class IngestionService:
         # step-3: extract text in memory (never write or execute untrusted uploads)
         sections = extract_text(data, extension)
 
-        # step-4: split extracted sections into semantic (or fixed) chunks with min/max guards
+        # step-4: semantically chunk extracted sections with min/max size guards
         chunks = chunk_sections(
             sections=sections,
             chunk_size=self.settings.chunk_size,
             chunk_overlap=self.settings.chunk_overlap,
             min_chunk_size=self.settings.min_chunk_size,
-            use_semantic=self.settings.use_semantic_chunking,
-            embed_fn=(
-                self.embedding_provider.embed_texts
-                if self.settings.use_semantic_chunking
-                else None
-            ),
+            embed_fn=self.embedding_provider.embed_texts,
             similarity_threshold=self.settings.semantic_similarity_threshold,
         )
         if not chunks:

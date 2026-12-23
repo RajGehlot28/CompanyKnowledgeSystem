@@ -20,14 +20,15 @@ _COMPOUND_CUE_RE = re.compile(
 
 PLANNER_SYSTEM_PROMPT = """You are a query planner for an Enterprise RAG system.
 
-Split a compound user question into independent, concise, self-contained search sub-questions (max 5).
+Split a compound user question into short, independent, keyword-focused search sub-questions (max 5).
 Rules:
-1. Preserve every specific number, year, department, product, code, or condition mentioned.
-2. Rewrite vague pronouns or shorthand into clear standalone questions for retrieval.
-3. Do NOT invent extra questions or answer the question.
-4. If the question actually asks only one thing, return it as a 1-item array.
-5. Output ONLY valid JSON (no markdown fences):
-{"sub_questions": ["question 1", "question 2"]}"""
+1. Keep exact entity names, numbers, departments, product names, and policy codes that belong to each item.
+2. Do NOT add filler words (such as "calendar date", "information about", or repeating a shared year like "2026" on every sub-question unless that specific item requires it). Keep each sub-question short and focused on the core entity and attribute.
+3. Rewrite vague pronouns or shorthand into clear standalone terms for retrieval.
+4. Do NOT invent extra questions or answer the question.
+5. If the question actually asks only one thing, return it as a 1-item array.
+6. Output ONLY valid JSON (no markdown fences):
+{"sub_questions": ["sub-question 1", "sub-question 2"]}"""
 
 
 @dataclass(frozen=True)

@@ -101,11 +101,7 @@ def test_hybrid_rrf_reranker_and_acl_isolation(test_settings, fake_embeddings):
     async def scenario():
         store = make_memory_store()
         try:
-            ingestion = IngestionService(
-                replace(test_settings, use_semantic_chunking=False),
-                fake_embeddings,
-                store,
-            )
+            ingestion = IngestionService(test_settings, fake_embeddings, store)
             # Use a marketing doc containing vocab words so unrelated pancakes query has 0 cosine & 0 BM25 overlap
             await ingestion.ingest_file(
                 "brand.txt",
@@ -200,11 +196,7 @@ def test_rag_pipeline_compound_parallel_retrieval_and_combined_tokens(test_setti
     async def scenario():
         store = make_memory_store()
         try:
-            ingestion = IngestionService(
-                replace(test_settings, use_semantic_chunking=False),
-                fake_embeddings,
-                store,
-            )
+            ingestion = IngestionService(test_settings, fake_embeddings, store)
             await ingestion.ingest_file(
                 "hr.txt",
                 b"Core collaboration hours are 10 AM to 4 PM local time.",
