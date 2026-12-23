@@ -1,33 +1,37 @@
-"""Stateless, document-grounded RAG pipeline orchestration with optional usage metrics."""
+"""Stateless, document-grounded RAG pipeline with V3 compound query decomposition."""
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 import re
 import time
 
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
 from app.llm_service import LLMProvider, LLMResult
 from app.qdrant_store import SearchHit
+from app.query_planner import plan_query
 from app.retriever import VectorRetriever
 from app.schemas import AskResponse, Citation, UserRole
 
 _MAX_EXCERPT_LEN = 220
 
-SYSTEM_PROMPT = f"""You are a document-grounded Enterprise Knowledge Assistant.
+SYSTEM_PROMPT = f"""You are a helpful, accurate Enterprise Knowledge Assistant writing directly for end users.
 
 Strict rules:
-1. Answer the user's question using ONLY the provided document context.
-2. Do NOT use external knowledge, assumptions, or guesses.
-3. If the provided context does not contain sufficient information to answer the question, respond with this EXACT sentence and nothing else:
+1. Use ONLY the provided Document Context. Do NOT use external knowledge, assumptions, or guesses.
+2. If the provided context does not contain sufficient information to answer ANY part of the question, respond with this EXACT sentence and nothing else:
 {INSUFFICIENT_CONTEXT_MESSAGE}
-4. Include the source document filename(s) in your answer in brackets, for example: [policy.pdf].
-5. Keep the answer concise, accurate, and directly relevant to the question.
-6. Never present assumptions or inferred facts as certain.
-7. Output plain clean text only — do NOT use Markdown formatting such as *, **, #, or backticks. For lists, use "- " dashes or numbered lines like "1. "."""
+3. Answer directly with natural, polished wording written for an end user:
+   - Never repeat, quote, or restate the user's question or sub-questions.
+   - Never mention source filenames, extensions, or bracket tags (like [policy.pdf], .docx, or .txt) inside the answer.
+   - Give only the exact answer and strictly relevant details (key numbers, deadlines, conditions). Do NOT pad with unrelated extra information.
+4. For multi-part questions, address each requested point in order cleanly (answer 1 with its essential detail, answer 2 with its essential detail, and so on) as short plain sentences or clean "- " lines. If only some parts are supported by the context, answer the supported parts completely and briefly state that information for the unsupported part is not available in the provided documents.
+5. Apply direct, unambiguous conclusions from facts stated in the context (for example, if the limit is 20 working days, a full month is not allowed). Never claim information is insufficient when the policy rule directly answers the question.
+6. Output plain clean text only — do NOT use Markdown formatting such as *, **, #, or backticks."""
 
 
 @dataclass(frozen=True)
 class AskWithMetricsResult:
-    """RAG response bundled with token usage, latency, and raw retrieved filenames."""
+    """RAG response bundled with token usage, latency, sub-questions, and retrieved filenames."""
 
     response: AskResponse
     retrieved_sources: list[str]
@@ -36,6 +40,7 @@ class AskWithMetricsResult:
     total_tokens: int
     llm_calls: int
     latency_ms: int
+    sub_questions: list[str] = field(default_factory=list)
 
 
 def build_context(hits: list[SearchHit]) -> str:
@@ -85,17 +90,17 @@ def build_citations(hits: list[SearchHit]) -> list[Citation]:
 
 
 def _clean_answer_formatting(answer: str) -> str:
-    """Strip Markdown asterisks, heading hashes, and backticks for clean plain-text output."""
+    """Strip Markdown markers and accidental inline [filename.ext] citations for clean end-user text."""
     cleaned = answer.strip()
-    # Turn leading "* " Markdown bullets into plain "- " bullets
     cleaned = re.sub(r"(?m)^(\s*)\*\s+", r"\1- ", cleaned)
-    # Strip paired Markdown bold/italic markers (***text***, **text**, *text*)
     cleaned = re.sub(r"\*{1,3}([^\*\n]+?)\*{1,3}", r"\1", cleaned)
-    # Remove any leftover stray double/triple asterisks
     cleaned = re.sub(r"\*{2,}", "", cleaned)
-    # Remove leading Markdown heading hashes and inline backticks
     cleaned = re.sub(r"(?m)^#{1,6}\s+", "", cleaned)
     cleaned = re.sub(r"`([^`\n]+)`", r"\1", cleaned)
+    # Strip accidental inline [filename.pdf/.docx/.txt] tags (citations are returned separately)
+    cleaned = re.sub(r"\s*\[[^\[\]\n]+\.(?:pdf|docx|txt)\]", "", cleaned, flags=re.IGNORECASE)
+    # Clean stray double spaces before punctuation left by tag removal
+    cleaned = re.sub(r"[ \t]+([.,;:!?])", r"\1", cleaned)
     return cleaned.strip()
 
 
@@ -115,12 +120,35 @@ def _ordered_unique_sources(hits: list[SearchHit]) -> list[str]:
     return ordered
 
 
-class RAGPipeline:
-    """Coordinates retrieval, prompt building, generation, citations, and usage tracking."""
+def _dedupe_hits(hit_groups: list[list[SearchHit]]) -> list[SearchHit]:
+    """Merge parallel sub-query results cleanly, keeping highest score per chunk."""
+    best_by_key: dict[tuple[str, int], SearchHit] = {}
+    ordered_keys: list[tuple[str, int]] = []
+    for group in hit_groups:
+        for hit in group:
+            key = (hit.document_id, hit.chunk_index)
+            if key not in best_by_key:
+                best_by_key[key] = hit
+                ordered_keys.append(key)
+            elif hit.score > best_by_key[key].score:
+                best_by_key[key] = hit
+    return [best_by_key[key] for key in ordered_keys]
 
-    def __init__(self, retriever: VectorRetriever, llm_provider: LLMProvider) -> None:
+
+class RAGPipeline:
+    """Coordinates planning, parallel ACL-filtered retrieval, single synthesis, and citations."""
+
+    def __init__(
+        self,
+        retriever: VectorRetriever,
+        llm_provider: LLMProvider,
+        enable_query_decomposition: bool = False,
+        max_sub_questions: int = 5,
+    ) -> None:
         self.retriever = retriever
         self.llm_provider = llm_provider
+        self.enable_query_decomposition = enable_query_decomposition
+        self.max_sub_questions = max_sub_questions
 
     async def ask_with_metrics(
         self,
@@ -132,12 +160,31 @@ class RAGPipeline:
         started = time.perf_counter()
         cleaned_question = question.strip()
 
-        # step-1: retrieve top-K chunks accessible to the caller's verified ACL tags
-        hits = await self.retriever.retrieve(
-            cleaned_question,
-            role=role,
-            match_roles=match_roles,
+        # step-1: decompose once (0 extra LLM calls for simple single questions!)
+        plan = await plan_query(
+            question=cleaned_question,
+            llm_provider=self.llm_provider,
+            enabled=self.enable_query_decomposition,
+            max_sub_questions=self.max_sub_questions,
         )
+        sub_questions = plan.sub_questions
+
+        # step-2: retrieve in parallel per sub-question (still strictly ACL pre-filtered)
+        if len(sub_questions) == 1:
+            hits = await self.retriever.retrieve(
+                sub_questions[0],
+                role=role,
+                match_roles=match_roles,
+            )
+        else:
+            hit_groups = await asyncio.gather(
+                *(
+                    self.retriever.retrieve(sq, role=role, match_roles=match_roles)
+                    for sq in sub_questions
+                )
+            )
+            hits = _dedupe_hits(list(hit_groups))
+
         retrieved_sources = _ordered_unique_sources(hits)
         if not hits:
             elapsed = int((time.perf_counter() - started) * 1000)
@@ -149,22 +196,34 @@ class RAGPipeline:
                     role=role,
                 ),
                 retrieved_sources=[],
-                prompt_tokens=0,
-                completion_tokens=0,
-                total_tokens=0,
-                llm_calls=0,
+                prompt_tokens=plan.prompt_tokens,
+                completion_tokens=plan.completion_tokens,
+                total_tokens=plan.total_tokens,
+                llm_calls=plan.llm_calls,
                 latency_ms=elapsed,
+                sub_questions=sub_questions,
             )
 
-        # step-2: build grounded prompt strictly from retrieved context (no memory/history)
+        # step-3: build one grounded synthesis prompt from deduplicated context
         context_text = build_context(hits)
-        user_prompt = (
-            f"Document Context:\n{context_text}\n\n"
-            f"Question: {cleaned_question}\n\n"
-            "Answer strictly using the Document Context above:"
-        )
+        if len(sub_questions) > 1:
+            bullet_parts = "\n".join(f"- {sq}" for sq in sub_questions)
+            user_prompt = (
+                f"Document Context:\n{context_text}\n\n"
+                f"User Question: {cleaned_question}\n\n"
+                f"Points to cover (do NOT repeat these questions in your answer):\n{bullet_parts}\n\n"
+                "Write one concise, natural, end-user-friendly response covering each point directly "
+                "using only the Document Context above. Do not mention filenames or repeat the questions:"
+            )
+        else:
+            user_prompt = (
+                f"Document Context:\n{context_text}\n\n"
+                f"User Question: {cleaned_question}\n\n"
+                "Answer directly and concisely for the end user using only the Document Context above. "
+                "Do not mention filenames or repeat the question:"
+            )
 
-        # step-3: generate answer and capture token usage when supported by the provider
+        # step-4: synthesize once and sum planner + synthesis tokens honestly
         generate_with_usage = getattr(self.llm_provider, "generate_with_usage", None)
         if callable(generate_with_usage):
             llm_result: LLMResult = await generate_with_usage(
@@ -172,22 +231,23 @@ class RAGPipeline:
                 user_prompt=user_prompt,
             )
             answer = llm_result.content
-            prompt_tokens = llm_result.prompt_tokens
-            completion_tokens = llm_result.completion_tokens
-            total_tokens = llm_result.total_tokens
+            prompt_tokens = plan.prompt_tokens + llm_result.prompt_tokens
+            completion_tokens = plan.completion_tokens + llm_result.completion_tokens
+            total_tokens = plan.total_tokens + llm_result.total_tokens
         else:
             answer = await self.llm_provider.generate(
                 system_prompt=SYSTEM_PROMPT,
                 user_prompt=user_prompt,
             )
-            prompt_tokens = 0
-            completion_tokens = 0
-            total_tokens = 0
+            prompt_tokens = plan.prompt_tokens
+            completion_tokens = plan.completion_tokens
+            total_tokens = plan.total_tokens
 
         elapsed = int((time.perf_counter() - started) * 1000)
         answer = _clean_answer_formatting(answer)
+        total_calls = plan.llm_calls + 1
 
-        # step-4: withhold citations if the LLM determined evidence is insufficient
+        # step-5: withhold citations if the LLM determined evidence is insufficient
         if _is_insufficient_response(answer):
             return AskWithMetricsResult(
                 response=AskResponse(
@@ -200,8 +260,9 @@ class RAGPipeline:
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
-                llm_calls=1,
+                llm_calls=total_calls,
                 latency_ms=elapsed,
+                sub_questions=sub_questions,
             )
 
         citations = build_citations(hits)
@@ -216,8 +277,9 @@ class RAGPipeline:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
-            llm_calls=1,
+            llm_calls=total_calls,
             latency_ms=elapsed,
+            sub_questions=sub_questions,
         )
 
     async def ask(

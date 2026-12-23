@@ -71,7 +71,7 @@ function createApp({ config, database, ragClient }) {
   app.use("/api/users", createUserRouter({ authService, database, requireAuth, requireRole }));
   app.use(
     "/api/departments",
-    createDepartmentRouter({ authService, config, database, requireAuth, requireRole })
+    createDepartmentRouter({ authService, config, database, ragClient, requireAuth, requireRole })
   );
   app.use("/api/eval", createEvalRouter({ authService, ragClient, requireAuth, requireRole }));
   app.use("/api", createQueryRouter({ authService, ragClient, requireAuth }));

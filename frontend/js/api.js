@@ -117,8 +117,8 @@ window.Api = {
     return apiRequest("/api/auth/logout", { method: "POST" }, "Signing out...");
   },
 
-  listDocuments() {
-    return apiRequest("/api/documents", { method: "GET" }, "Loading documents...");
+  listDocuments(silent = false) {
+    return apiRequest("/api/documents", { method: "GET" }, "Loading documents...", silent);
   },
 
   uploadDocuments(files, metadata) {
@@ -158,8 +158,8 @@ window.Api = {
     );
   },
 
-  listUsers() {
-    return apiRequest("/api/users", { method: "GET" }, "Loading users...");
+  listUsers(silent = false) {
+    return apiRequest("/api/users", { method: "GET" }, "Loading users...", silent);
   },
 
   createUser(payload) {
@@ -203,6 +203,15 @@ window.Api = {
         body: JSON.stringify({ name }),
       },
       "Adding department..."
+    );
+  },
+
+  deleteDepartment(name, force = false) {
+    const query = force ? "?force=true" : "";
+    return apiRequest(
+      `/api/departments/${encodeURIComponent(name)}${query}`,
+      { method: "DELETE" },
+      "Deleting department..."
     );
   },
 

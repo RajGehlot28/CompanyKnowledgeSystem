@@ -1,9 +1,11 @@
 "use strict";
 
 const express = require("express");
-const { AuthError, normalizeDepartmentInput } = require("../services/authService");
+const { AuthError, DEPT_SLUG_RE, normalizeDepartmentInput } = require("../services/authService");
 
-function createDepartmentRouter({ authService, config, database, requireAuth, requireRole }) {
+const PROTECTED_DEPARTMENTS = new Set(["operations", "executive"]);
+
+function createDepartmentRouter({ authService, config, database, ragClient, requireAuth, requireRole }) {
   const router = express.Router();
 
   // Public callers only receive safe department labels for Employee Sign Up.
@@ -45,6 +47,75 @@ function createDepartmentRouter({ authService, config, database, requireAuth, re
       if (err && err.code === "23505") {
         return res.status(409).json({ error: "That department already exists." });
       }
+      return next(err);
+    }
+  });
+
+  // Admin-only safe delete: blocks protected defaults or departments still referenced by users/docs/ACLs
+  router.delete("/:name", requireAuth, requireRole(["admin"]), async (req, res, next) => {
+    try {
+      const name = String(req.params.name || "").trim().toLowerCase();
+      if (!DEPT_SLUG_RE.test(name)) {
+        return res.status(400).json({ error: "Invalid department key." });
+      }
+      if (PROTECTED_DEPARTMENTS.has(name)) {
+        return res.status(400).json({
+          error: `Department '${name}' is system-protected and cannot be deleted.`,
+        });
+      }
+
+      const usage = await database.getDepartmentUsage(name);
+      if (!usage) {
+        return res.status(404).json({ error: "Department not found." });
+      }
+
+      const { user_count: users, document_count: docs, acl_ref_count: aclRefs } = usage;
+      const force = String(req.query.force || "").trim().toLowerCase() === "true";
+
+      if ((users > 0 || docs > 0 || aclRefs > 0) && !force) {
+        return res.status(409).json({
+          error:
+            `Cannot delete '${usage.display_name}': still used by ${users} user(s), ` +
+            `${docs} document(s), and ${aclRefs} ACL tag(s). Reassign them first or confirm force delete.`,
+        });
+      }
+
+      let reassignedUsers = 0;
+      let updatedDocuments = 0;
+
+      if (users > 0 || docs > 0 || aclRefs > 0) {
+        const affectedDocs = await database.listDocumentsUsingDepartment(name);
+        const actorRole = await authService.getAuthoritativeRole(req.user.id);
+
+        for (const doc of affectedDocs) {
+          const nextDepartment = doc.department === name ? "operations" : doc.department;
+          // Strip deleted role tag without granting 'operations' access (prevents ACL leaks)
+          const roleSet = new Set(
+            (Array.isArray(doc.allowed_roles) ? doc.allowed_roles : []).filter((r) => r !== name)
+          );
+          roleSet.add("admin");
+          const nextRoles = Array.from(roleSet).sort();
+          const meta = { department: nextDepartment, allowedRoles: nextRoles };
+
+          await ragClient.updateDocumentMetadata(doc.document_id, meta, actorRole);
+          await database.updateDocumentMetadata(doc.document_id, meta);
+          updatedDocuments += 1;
+        }
+
+        if (users > 0) {
+          reassignedUsers = await database.reassignUsersDepartment(name, "operations");
+        }
+      }
+
+      await database.deleteDepartment(name);
+      return res.status(200).json({
+        deleted: true,
+        name,
+        reassigned_users: reassignedUsers,
+        updated_documents: updatedDocuments,
+        message: `Department '${usage.display_name}' deleted.`,
+      });
+    } catch (err) {
       return next(err);
     }
   });

@@ -296,7 +296,8 @@ class AppDatabase {
          d.is_document_only,
          d.created_at,
          (SELECT COUNT(*)::int FROM users u WHERE u.department = d.name) AS user_count,
-         (SELECT COUNT(*)::int FROM documents doc WHERE doc.department = d.name) AS document_count
+         (SELECT COUNT(*)::int FROM documents doc WHERE doc.department = d.name) AS document_count,
+         (SELECT COUNT(*)::int FROM documents doc WHERE d.name = ANY(doc.allowed_roles)) AS acl_ref_count
        FROM departments d
        ORDER BY d.is_document_only ASC, d.display_name ASC`
     );
@@ -317,10 +318,53 @@ class AppDatabase {
     const { rows } = await this.pool.query(
       `INSERT INTO departments (name, display_name, is_document_only, created_at)
        VALUES ($1, $2, $3, NOW())
-       RETURNING name, display_name, is_document_only, created_at, 0::int AS user_count, 0::int AS document_count`,
+       RETURNING name, display_name, is_document_only, created_at,
+                 0::int AS user_count, 0::int AS document_count, 0::int AS acl_ref_count`,
       [name, displayName, Boolean(isDocumentOnly)]
     );
     return rows[0] || null;
+  }
+
+  async getDepartmentUsage(name) {
+    const { rows } = await this.pool.query(
+      `SELECT
+         d.name,
+         d.display_name,
+         d.is_document_only,
+         (SELECT COUNT(*)::int FROM users u WHERE u.department = d.name) AS user_count,
+         (SELECT COUNT(*)::int FROM documents doc WHERE doc.department = d.name) AS document_count,
+         (SELECT COUNT(*)::int FROM documents doc WHERE d.name = ANY(doc.allowed_roles)) AS acl_ref_count
+       FROM departments d
+       WHERE d.name = $1`,
+      [name]
+    );
+    return rows[0] || null;
+  }
+
+  async deleteDepartment(name) {
+    const { rowCount } = await this.pool.query(
+      "DELETE FROM departments WHERE name = $1",
+      [name]
+    );
+    return rowCount > 0;
+  }
+
+  async listDocumentsUsingDepartment(name) {
+    const { rows } = await this.pool.query(
+      `SELECT document_id, filename, department, allowed_roles
+       FROM documents
+       WHERE department = $1 OR $1 = ANY(allowed_roles)`,
+      [name]
+    );
+    return rows;
+  }
+
+  async reassignUsersDepartment(fromDept, toDept = "operations") {
+    const { rowCount } = await this.pool.query(
+      "UPDATE users SET department = $2 WHERE department = $1",
+      [fromDept, toDept]
+    );
+    return rowCount;
   }
 
   async countUsers() {

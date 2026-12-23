@@ -51,7 +51,7 @@ function loadConfig(overrides = {}) {
   const dbPoolMax = overrides.dbPoolMax ?? parsePositiveInt(process.env.DB_POOL_MAX, 10, "DB_POOL_MAX");
 
   const sessionCookieName = (process.env.SESSION_COOKIE_NAME || "eki_session").trim();
-  const sessionTtlHours = parsePositiveInt(process.env.SESSION_TTL_HOURS, 8, "SESSION_TTL_HOURS");
+  const sessionTtlHours = parsePositiveInt(process.env.SESSION_TTL_HOURS, 168, "SESSION_TTL_HOURS");
   const cookieSecure =
     overrides.cookieSecure ??
     (process.env.COOKIE_SECURE
