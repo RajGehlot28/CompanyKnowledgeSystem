@@ -11,7 +11,7 @@ const stopRunBtn = document.getElementById("stopRunBtn");
 const evalError = document.getElementById("evalError");
 
 // Configured silently in the background (override via ?run=<id> if needed)
-const DEFAULT_RUN_ID = "after_v3_hybrid_rerank_decomp";
+const DEFAULT_RUN_ID = "after_v3_final";
 const ACTIVE_RUN_ID = new URLSearchParams(window.location.search).get("run") || DEFAULT_RUN_ID;
 const BACKGROUND_DELAY_MS = 4000;
 

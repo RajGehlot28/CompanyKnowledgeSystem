@@ -21,7 +21,7 @@ RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
 )
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
 INSUFFICIENT_CONTEXT_MESSAGE = (
-    "I couldn't find sufficient information in the uploaded documents to answer this question."
+    "I couldn't find any relevant information in the documents you have access to."
 )
 
 
@@ -159,7 +159,13 @@ def load_settings() -> Settings:
     internal_api_key = os.getenv("INTERNAL_API_KEY", "").strip()
     qdrant_api_key = os.getenv("QDRANT_API_KEY", "").strip()
 
-    default_dim = 384 if os.getenv("EMBEDDING_PROVIDER", "sentence_transformers") == "sentence_transformers" else 1536
+    embedding_provider = os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower()
+    default_dim = 384 if embedding_provider == "sentence_transformers" else 1536
+    raw_local_path = os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()
+    local_path = Path(raw_local_path)
+    resolved_local_path = str(
+        local_path if local_path.is_absolute() else (Path(__file__).resolve().parent.parent / local_path).resolve()
+    )
 
     secrets = tuple(
         s for s in (internal_api_key, qdrant_api_key, llm_api_key, embedding_api_key) if s
@@ -173,15 +179,9 @@ def load_settings() -> Settings:
         internal_api_key=internal_api_key,
         qdrant_url=os.getenv("QDRANT_URL", "").strip(),
         qdrant_api_key=qdrant_api_key,
-        qdrant_local_path=str(
-            (
-                Path(__file__).resolve().parent.parent / os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()
-            ).resolve()
-            if not Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip()).is_absolute()
-            else Path(os.getenv("QDRANT_LOCAL_PATH", "./qdrant_storage").strip())
-        ),
+        qdrant_local_path=resolved_local_path,
         qdrant_collection=os.getenv("QDRANT_COLLECTION", "enterprise_knowledge").strip(),
-        embedding_provider=os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower(),
+        embedding_provider=embedding_provider,
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip(),
         embedding_dimension=_get_int("EMBEDDING_DIMENSION", default_dim, minimum=1),
         embedding_api_key=embedding_api_key,

@@ -1,4 +1,4 @@
-"""Pydantic models for API requests and responses (V2 ACL metadata)."""
+"""Pydantic models for API requests and responses (ACL metadata & V4 session history)."""
 
 from typing import Literal
 
@@ -9,10 +9,16 @@ Department = str
 AccessLevel = Literal["all", "department", "admin_only"]
 
 
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     role: UserRole
     allowed_roles: list[str] | None = None
+    history: list[ChatMessage] = Field(default_factory=list, max_length=10)
 
 
 class Citation(BaseModel):

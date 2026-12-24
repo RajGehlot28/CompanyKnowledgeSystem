@@ -66,10 +66,13 @@ class RagClient {
     }
   }
 
-  async askQuestion(question, role, allowedRoles = null) {
+  async askQuestion(question, role, allowedRoles = null, history = []) {
     const payload = { question, role };
     if (Array.isArray(allowedRoles) && allowedRoles.length > 0) {
       payload.allowed_roles = allowedRoles;
+    }
+    if (Array.isArray(history) && history.length > 0) {
+      payload.history = history;
     }
     return this._request("/ask", {
       method: "POST",

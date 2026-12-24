@@ -1,4 +1,4 @@
-"""FastAPI application entry point for the Enterprise Knowledge RAG backend (V2)."""
+"""FastAPI application entry point for the Enterprise Knowledge RAG backend (V4)."""
 
 from contextlib import asynccontextmanager
 
@@ -97,8 +97,8 @@ def create_app(
         await active_store.close()
 
     app = FastAPI(
-        title="Enterprise Knowledge Intelligence Platform - RAG API (V2)",
-        version="2.0.0",
+        title="Enterprise Knowledge Intelligence Platform - RAG API",
+        version="4.0.0",
         lifespan=lifespan,
     )
 
@@ -224,10 +224,12 @@ def create_app(
             enable_query_decomposition=active_settings.enable_query_decomposition,
             max_sub_questions=active_settings.max_sub_questions,
         )
+        history_payload = [msg.model_dump() for msg in request.history]
         return await pipeline.ask(
             question=cleaned,
             role=caller.role,
             match_roles=match_roles,
+            history=history_payload,
         )
 
     @app.get("/eval/runs")

@@ -5,8 +5,8 @@ const adminAvatar = document.getElementById("adminAvatar");
 const adminUsername = document.getElementById("adminUsername");
 const logoutBtn = document.getElementById("logoutBtn");
 
-// Nav & tabs
-const navButtons = document.querySelectorAll(".nav-item");
+// Nav & tabs (select only in-page tab buttons, not cross-page sidebar links)
+const navButtons = document.querySelectorAll(".nav-item[data-tab]");
 const tabSections = {
   documents: document.getElementById("tabDocuments"),
   users: document.getElementById("tabUsers"),
@@ -64,6 +64,7 @@ const addUserModal = document.getElementById("addUserModal");
 const closeAddUserBtn = document.getElementById("closeAddUserBtn");
 const cancelAddUserBtn = document.getElementById("cancelAddUserBtn");
 const addUserForm = document.getElementById("addUserForm");
+const newUserName = document.getElementById("newUserName");
 const newUserEmail = document.getElementById("newUserEmail");
 const newUserRole = document.getElementById("newUserRole");
 const newUserDepartment = document.getElementById("newUserDepartment");
@@ -77,6 +78,7 @@ const editUserSubtitle = document.getElementById("editUserSubtitle");
 const closeEditUserBtn = document.getElementById("closeEditUserBtn");
 const cancelEditUserBtn = document.getElementById("cancelEditUserBtn");
 const editUserForm = document.getElementById("editUserForm");
+const editUserName = document.getElementById("editUserName");
 const editUserEmail = document.getElementById("editUserEmail");
 const editUserDepartment = document.getElementById("editUserDepartment");
 const editUserPassword = document.getElementById("editUserPassword");
@@ -84,17 +86,16 @@ const editUserError = document.getElementById("editUserError");
 const saveUserBtn = document.getElementById("saveUserBtn");
 
 // Ask AI
+const adminNewChatBtn = document.getElementById("adminNewChatBtn");
+const adminChatResetNotice = document.getElementById("adminChatResetNotice");
+const adminChatWelcome = document.getElementById("adminChatWelcome");
+const adminChatThread = document.getElementById("adminChatThread");
 const askForm = document.getElementById("askForm");
 const questionInput = document.getElementById("questionInput");
 const charCount = document.getElementById("charCount");
 const askBtn = document.getElementById("askBtn");
 const askError = document.getElementById("askError");
 const askLoading = document.getElementById("askLoading");
-const answerCard = document.getElementById("answerCard");
-const askedQuestionText = document.getElementById("askedQuestionText");
-const answerText = document.getElementById("answerText");
-const citationsSection = document.getElementById("citationsSection");
-const citationsList = document.getElementById("citationsList");
 
 // Edit ACL Modal
 const editModal = document.getElementById("editModal");
@@ -115,10 +116,10 @@ let currentAdminId = null;
 let editingDocId = null;
 let editingUserId = null;
 let usersSubMode = "users"; // "users" | "departments"
+// Active conversation_id lives in JS memory only so page reload always starts a fresh session
+let activeAdminConversationId = null;
 
-function setHidden(el, hidden) {
-  el.classList.toggle("hidden", hidden);
-}
+const { setHidden, makeBadge, buildUserBubble, buildAssistantBubble, bindChatComposer } = window.Ui;
 
 function showBanner(el, message) {
   el.textContent = message;
@@ -128,13 +129,6 @@ function showBanner(el, message) {
 function clearBanner(el) {
   el.textContent = "";
   setHidden(el, true);
-}
-
-function makeBadge(text, className) {
-  const span = document.createElement("span");
-  span.className = `badge ${className}`;
-  span.textContent = text;
-  return span;
 }
 
 function getCheckedRoles(container) {
@@ -267,16 +261,17 @@ function renderDocuments() {
   setHidden(docsTableWrapper, false);
 }
 
-async function loadDocuments({ silent = false } = {}) {
+async function loadDocuments({ silent = false, force = false } = {}) {
   clearBanner(docsError);
-  if (!cacheLoaded.documents && !silent) {
+  const cached = !force ? window.Api.peekCache("documents") : null;
+  if (!cached && !silent) {
     setHidden(docsLoading, false);
     setHidden(docsEmpty, true);
     setHidden(docsTableWrapper, true);
   }
 
   try {
-    const data = await window.Api.listDocuments(silent);
+    const data = await window.Api.listDocuments({ silent, force });
     allDocuments = Array.isArray(data.documents) ? data.documents : [];
     cacheLoaded.documents = true;
     updateKpis(allDocuments);
@@ -353,6 +348,7 @@ editForm.addEventListener("submit", async (event) => {
   clearBanner(editError);
   clearBanner(docsFeedback);
   saveMetaBtn.disabled = true;
+  saveMetaBtn.classList.add("is-loading");
 
   try {
     const metadata = {
@@ -362,11 +358,12 @@ editForm.addEventListener("submit", async (event) => {
     await window.Api.updateDocumentMetadata(editingDocId, metadata);
     closeEditModal();
     showBanner(docsFeedback, "Document ACL permissions updated live in PostgreSQL and Qdrant.");
-    await loadDocuments();
+    await loadDocuments({ force: true });
   } catch (err) {
     showBanner(editError, err.message || "Failed to update permissions.");
   } finally {
     saveMetaBtn.disabled = false;
+    saveMetaBtn.classList.remove("is-loading");
   }
 });
 
@@ -383,6 +380,7 @@ uploadForm.addEventListener("submit", async (event) => {
   }
 
   uploadBtn.disabled = true;
+  uploadBtn.classList.add("is-loading");
   uploadBtn.textContent = "Uploading & Indexing...";
 
   try {
@@ -393,17 +391,27 @@ uploadForm.addEventListener("submit", async (event) => {
     const data = await window.Api.uploadDocuments(files, metadata);
     renderUploadResults(data.results || []);
     fileInput.value = "";
-    await loadDocuments();
+    await loadDocuments({ force: true });
   } catch (err) {
     showBanner(docsError, err.message || "Upload failed.");
   } finally {
     uploadBtn.disabled = false;
+    uploadBtn.classList.remove("is-loading");
     uploadBtn.textContent = "Upload & Index Documents";
   }
 });
 
 docSearchInput.addEventListener("input", renderDocuments);
-refreshDocsBtn.addEventListener("click", loadDocuments);
+refreshDocsBtn.addEventListener("click", async () => {
+  refreshDocsBtn.disabled = true;
+  refreshDocsBtn.classList.add("is-loading");
+  try {
+    await loadDocuments({ force: true });
+  } finally {
+    refreshDocsBtn.disabled = false;
+    refreshDocsBtn.classList.remove("is-loading");
+  }
+});
 
 // Dynamic Department Sync (keeps Upload, Edit ACL, and User dropdowns synced live)
 function getEmployeeDepartments() {
@@ -488,10 +496,10 @@ function setUsersSubMode(mode) {
   updateSubTabMeta();
 }
 
-async function loadDepartments() {
+async function loadDepartments({ force = false } = {}) {
   clearBanner(deptsError);
   try {
-    const data = await window.Api.listDepartments();
+    const data = await window.Api.listDepartments({ force });
     allDepartments = Array.isArray(data.departments) ? data.departments : [];
     cacheLoaded.departments = true;
     syncDepartmentControls();
@@ -593,15 +601,16 @@ async function handleDeleteDepartment(dept, btn) {
 }
 
 // Users & Departments
-async function loadUsers({ silent = false } = {}) {
+async function loadUsers({ silent = false, force = false } = {}) {
   clearBanner(usersError);
-  if (!cacheLoaded.users && !silent) {
+  const cached = !force ? window.Api.peekCache("users") : null;
+  if (!cached && !silent) {
     setHidden(usersLoading, false);
     setHidden(usersTableWrapper, true);
   }
 
   try {
-    const data = await window.Api.listUsers(silent);
+    const data = await window.Api.listUsers({ silent, force });
     allUsers = Array.isArray(data.users) ? data.users : [];
     cacheLoaded.users = true;
     kpiUsers.textContent = String(allUsers.length);
@@ -621,6 +630,7 @@ async function loadUsers({ silent = false } = {}) {
 function openEditUserModal(user) {
   editingUserId = user.id;
   editUserSubtitle.textContent = `Account #${user.id} · Role: ${user.role.toUpperCase()}`;
+  editUserName.value = user.name || String(user.email || "").split("@")[0];
   editUserEmail.value = user.email || "";
   editUserPassword.value = "";
   populateDeptSelect(editUserDepartment, getEmployeeDepartments(), user.department || "operations");
@@ -646,8 +656,12 @@ function renderUsers(users) {
     idTd.textContent = String(user.id);
     tr.appendChild(idTd);
 
+    const displayNameTd = document.createElement("td");
+    displayNameTd.className = "filename-cell";
+    displayNameTd.textContent = user.name || String(user.email || "").split("@")[0];
+    tr.appendChild(displayNameTd);
+
     const nameTd = document.createElement("td");
-    nameTd.className = "filename-cell";
     nameTd.textContent = user.email;
     tr.appendChild(nameTd);
 
@@ -724,7 +738,16 @@ function renderUsers(users) {
 
 subTabUsersBtn.addEventListener("click", () => setUsersSubMode("users"));
 subTabDeptsBtn.addEventListener("click", () => setUsersSubMode("departments"));
-refreshUsersBtn.addEventListener("click", () => Promise.all([loadUsers(), loadDepartments()]));
+refreshUsersBtn.addEventListener("click", async () => {
+  refreshUsersBtn.disabled = true;
+  refreshUsersBtn.classList.add("is-loading");
+  try {
+    await Promise.all([loadUsers({ force: true }), loadDepartments({ force: true })]);
+  } finally {
+    refreshUsersBtn.disabled = false;
+    refreshUsersBtn.classList.remove("is-loading");
+  }
+});
 
 // Add User modal handlers
 openAddUserBtn.addEventListener("click", () => {
@@ -734,7 +757,7 @@ openAddUserBtn.addEventListener("click", () => {
   populateDeptSelect(newUserDepartment, getEmployeeDepartments(), "operations");
   clearBanner(addUserError);
   setHidden(addUserModal, false);
-  newUserEmail.focus();
+  newUserName.focus();
 });
 newUserRole.addEventListener("change", () => {
   newUserDepartment.disabled = newUserRole.value === "admin";
@@ -747,9 +770,11 @@ addUserForm.addEventListener("submit", async (event) => {
   clearBanner(addUserError);
   clearBanner(usersFeedback);
   createUserBtn.disabled = true;
+  createUserBtn.classList.add("is-loading");
 
   try {
     const payload = {
+      name: newUserName.value.trim(),
       email: newUserEmail.value.trim(),
       role: newUserRole.value,
       department: newUserDepartment.value || "operations",
@@ -758,12 +783,13 @@ addUserForm.addEventListener("submit", async (event) => {
     const data = await window.Api.createUser(payload);
     setHidden(addUserModal, true);
     setUsersSubMode("users");
-    showBanner(usersFeedback, `Created user ${data.user.email} (${data.user.role.toUpperCase()}).`);
-    await Promise.all([loadUsers(), loadDepartments()]);
+    showBanner(usersFeedback, `Created user ${data.user.name || data.user.email} (${data.user.role.toUpperCase()}).`);
+    await Promise.all([loadUsers({ force: true }), loadDepartments({ force: true })]);
   } catch (err) {
     showBanner(addUserError, err.message || "Failed to create user.");
   } finally {
     createUserBtn.disabled = false;
+    createUserBtn.classList.remove("is-loading");
   }
 });
 
@@ -777,9 +803,11 @@ editUserForm.addEventListener("submit", async (event) => {
   clearBanner(editUserError);
   clearBanner(usersFeedback);
   saveUserBtn.disabled = true;
+  saveUserBtn.classList.add("is-loading");
 
   try {
     const payload = {
+      name: editUserName.value.trim(),
       email: editUserEmail.value.trim(),
     };
     if (!editUserDepartment.disabled) {
@@ -791,6 +819,7 @@ editUserForm.addEventListener("submit", async (event) => {
 
     const data = await window.Api.updateUser(editingUserId, payload);
     const updatedEmail = data.user.email;
+    const updatedName = data.user.name || updatedEmail;
     const needReauth = Boolean(data.reauth_required);
     const wasSelf = editingUserId === currentAdminId;
     closeEditUserModal();
@@ -800,15 +829,16 @@ editUserForm.addEventListener("submit", async (event) => {
       return;
     }
     if (wasSelf) {
-      adminUsername.textContent = updatedEmail;
-      adminAvatar.textContent = String(updatedEmail).slice(0, 2).toUpperCase();
+      adminUsername.textContent = updatedName;
+      adminAvatar.textContent = String(updatedName).slice(0, 2).toUpperCase();
     }
-    showBanner(usersFeedback, `Saved changes for ${updatedEmail}.`);
+    showBanner(usersFeedback, `Saved changes for ${updatedName} (${updatedEmail}).`);
     await Promise.all([loadUsers(), loadDepartments()]);
   } catch (err) {
     showBanner(editUserError, err.message || "Failed to save user changes.");
   } finally {
     saveUserBtn.disabled = false;
+    saveUserBtn.classList.remove("is-loading");
   }
 });
 
@@ -821,6 +851,7 @@ addDeptForm.addEventListener("submit", async (event) => {
   if (!name) return;
 
   addDeptBtn.disabled = true;
+  addDeptBtn.classList.add("is-loading");
   try {
     const data = await window.Api.createDepartment(name);
     newDeptName.value = "";
@@ -828,17 +859,124 @@ addDeptForm.addEventListener("submit", async (event) => {
       deptsFeedback,
       `Added department '${data.department.display_name}' (${data.department.name}). It is now available in Document Uploads, ACLs, Users, and Sign Up.`
     );
-    await loadDepartments();
+    await loadDepartments({ force: true });
   } catch (err) {
     showBanner(deptsError, err.message || "Failed to add department.");
   } finally {
     addDeptBtn.disabled = false;
+    addDeptBtn.classList.remove("is-loading");
   }
 });
 
-// Ask AI (Admin)
+// Ask AI (Admin — session memory with source citations)
 questionInput.addEventListener("input", () => {
   charCount.textContent = `${questionInput.value.length} / 2000`;
+});
+
+function clearAdminThreadView() {
+  adminChatThread.replaceChildren();
+  setHidden(adminChatThread, true);
+  setHidden(adminChatWelcome, false);
+  clearBanner(askError);
+}
+
+function appendAdminChatTurn(question, data) {
+  setHidden(adminChatWelcome, true);
+  const turn = document.createElement("article");
+  turn.className = "chat-turn";
+
+  const userBubble = buildUserBubble("You (Admin)", question);
+  const assistantBubble = buildAssistantBubble(data.answer || "", Boolean(data.insufficient_context));
+
+  const citations = Array.isArray(data.citations) ? data.citations : [];
+  if (citations.length > 0 && !data.insufficient_context) {
+    const citesWrap = document.createElement("div");
+    citesWrap.className = "citations-section chat-citations";
+    const citesHeading = document.createElement("h3");
+    citesHeading.textContent = "Source Citations";
+    const citesList = document.createElement("ul");
+    citesList.className = "citations-list";
+
+    for (const cite of citations) {
+      const li = document.createElement("li");
+      li.className = "citation-item";
+
+      const head = document.createElement("div");
+      head.className = "citation-head";
+
+      const titleGroup = document.createElement("div");
+      titleGroup.className = "citation-title-group";
+      const name = document.createElement("span");
+      name.className = "citation-name";
+      name.textContent = cite.filename || "unknown";
+      titleGroup.appendChild(name);
+      if (cite.department) {
+        const dept = String(cite.department).toLowerCase();
+        titleGroup.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
+      }
+      head.appendChild(titleGroup);
+
+      const meta = document.createElement("span");
+      meta.className = "citation-meta";
+      const pageLabel =
+        Array.isArray(cite.pages) && cite.pages.length > 0
+          ? `Page ${cite.pages.join(", ")} · `
+          : "";
+      const scorePct = typeof cite.score === "number" ? `${Math.round(cite.score * 100)}% match` : "";
+      meta.textContent = `${pageLabel}${scorePct}`;
+      head.appendChild(meta);
+
+      const excerpt = document.createElement("p");
+      excerpt.className = "citation-excerpt";
+      excerpt.textContent = cite.excerpt || "";
+
+      li.appendChild(head);
+      li.appendChild(excerpt);
+      citesList.appendChild(li);
+    }
+
+    citesWrap.appendChild(citesHeading);
+    citesWrap.appendChild(citesList);
+    assistantBubble.appendChild(citesWrap);
+  }
+
+  turn.appendChild(userBubble);
+  turn.appendChild(assistantBubble);
+  adminChatThread.appendChild(turn);
+  setHidden(adminChatThread, false);
+  adminChatThread.scrollTop = adminChatThread.scrollHeight;
+}
+
+bindChatComposer({
+  welcomeEl: adminChatWelcome,
+  inputEl: questionInput,
+  charCountEl: charCount,
+  formEl: askForm,
+  submitBtn: askBtn,
+});
+
+adminNewChatBtn.addEventListener("click", async () => {
+  adminNewChatBtn.disabled = true;
+  adminNewChatBtn.classList.add("is-loading");
+  clearBanner(askError);
+  setHidden(adminChatResetNotice, true);
+  try {
+    const data = await window.Api.newChat();
+    activeAdminConversationId = data && data.conversation_id ? data.conversation_id : null;
+    clearAdminThreadView();
+    questionInput.value = "";
+    charCount.textContent = "0 / 2000";
+    questionInput.focus();
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      window.location.replace("./admin.html");
+      return;
+    }
+    showBanner(askError, err.message || "Could not start a new chat.");
+  } finally {
+    adminNewChatBtn.disabled = false;
+    adminNewChatBtn.classList.remove("is-loading");
+  }
 });
 
 askForm.addEventListener("submit", async (event) => {
@@ -849,75 +987,43 @@ askForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  askedQuestionText.textContent = "";
-  answerText.textContent = "";
-  citationsList.replaceChildren();
-  answerCard.classList.remove("insufficient");
-  setHidden(citationsSection, true);
-  setHidden(answerCard, true);
   clearBanner(askError);
-
+  setHidden(adminChatResetNotice, true);
   askBtn.disabled = true;
+  askBtn.classList.add("is-loading");
+  adminNewChatBtn.disabled = true;
   setHidden(askLoading, false);
 
   try {
-    const data = await window.Api.askQuestion(question);
-    askedQuestionText.textContent = question;
-    answerText.textContent = data.answer || "";
-    answerCard.classList.toggle("insufficient", Boolean(data.insufficient_context));
-
-    const citations = Array.isArray(data.citations) ? data.citations : [];
-    if (citations.length > 0 && !data.insufficient_context) {
-      for (const cite of citations) {
-        const li = document.createElement("li");
-        li.className = "citation-item";
-
-        const head = document.createElement("div");
-        head.className = "citation-head";
-
-        const titleGroup = document.createElement("div");
-        titleGroup.className = "citation-title-group";
-        const name = document.createElement("span");
-        name.className = "citation-name";
-        name.textContent = cite.filename || "unknown";
-        titleGroup.appendChild(name);
-        if (cite.department) {
-          const dept = String(cite.department).toLowerCase();
-          titleGroup.appendChild(makeBadge(dept.toUpperCase(), `badge-dept-${dept}`));
-        }
-        head.appendChild(titleGroup);
-
-        const meta = document.createElement("span");
-        meta.className = "citation-meta";
-        const pageLabel =
-          Array.isArray(cite.pages) && cite.pages.length > 0
-            ? `Page ${cite.pages.join(", ")} · `
-            : "";
-        const scorePct = typeof cite.score === "number" ? `${Math.round(cite.score * 100)}% match` : "";
-        meta.textContent = `${pageLabel}${scorePct}`;
-        head.appendChild(meta);
-
-        const excerpt = document.createElement("p");
-        excerpt.className = "citation-excerpt";
-        excerpt.textContent = cite.excerpt || "";
-
-        li.appendChild(head);
-        li.appendChild(excerpt);
-        citationsList.appendChild(li);
-      }
-      setHidden(citationsSection, false);
+    const data = await window.Api.askQuestion(question, activeAdminConversationId);
+    if (data.history_reset) {
+      clearAdminThreadView();
+      setHidden(adminChatResetNotice, false);
     }
-    setHidden(answerCard, false);
+    if (data.conversation_id) {
+      activeAdminConversationId = data.conversation_id;
+    }
+    appendAdminChatTurn(question, data);
+    questionInput.value = "";
+    charCount.textContent = "0 / 2000";
+    questionInput.focus();
   } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      window.location.replace("./admin.html");
+      return;
+    }
     showBanner(askError, err.message || "Failed to generate an answer.");
   } finally {
     askBtn.disabled = false;
+    askBtn.classList.remove("is-loading");
+    adminNewChatBtn.disabled = false;
     setHidden(askLoading, true);
   }
 });
 
 logoutBtn.addEventListener("click", async () => {
   logoutBtn.disabled = true;
+  logoutBtn.classList.add("is-loading");
   try {
     await window.Api.logout();
   } finally {
@@ -927,7 +1033,7 @@ logoutBtn.addEventListener("click", async () => {
 
 async function bootstrap() {
   try {
-    const data = await window.Api.getCurrentUser();
+    const data = await window.Api.getCurrentUser({ silent: true });
     const user = data.user;
     if (user.role !== "admin") {
       window.location.replace("./index.html");
@@ -935,11 +1041,16 @@ async function bootstrap() {
     }
 
     currentAdminId = user.id;
-    adminAvatar.textContent = String(user.email || "AD").slice(0, 2).toUpperCase();
-    adminUsername.textContent = user.email;
+    const adminDisplay = user.name || String(user.email || "AD").split("@")[0];
+    adminAvatar.textContent = String(adminDisplay).slice(0, 2).toUpperCase();
+    adminUsername.textContent = adminDisplay;
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (requestedTab && requestedTab in tabSections) {
+      switchTab(requestedTab);
+    }
     setHidden(adminShell, false);
-    await loadDepartments();
-    await Promise.all([loadDocuments(), loadUsers()]);
+    // Load cached sections instantaneously in parallel; only cold misses hit Render Postgres
+    await Promise.all([loadDepartments(), loadDocuments(), loadUsers()]);
   } catch {
     window.location.replace("./admin.html");
   }

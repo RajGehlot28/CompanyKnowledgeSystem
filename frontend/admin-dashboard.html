@@ -28,6 +28,9 @@
         <button id="navAsk" type="button" class="nav-item" data-tab="ask">
           Ask Knowledge AI
         </button>
+        <a href="./chat-logs.html" class="nav-item nav-link">
+          Employee Chat Logs
+        </a>
         <a href="./eval.html" class="nav-item nav-link">
           Golden Dataset Eval
         </a>
@@ -167,7 +170,12 @@
 
           <div id="docsFeedback" class="alert alert-success hidden" role="status"></div>
           <div id="docsError" class="alert alert-error hidden" role="alert"></div>
-          <div id="docsLoading" class="loading-row hidden"><span class="spinner"></span>Loading documents...</div>
+          <div id="docsLoading" class="skeleton-table hidden" role="status" aria-label="Loading documents">
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+          </div>
           <div id="docsEmpty" class="empty-state hidden">No documents indexed yet. Upload files above to get started.</div>
 
           <div id="docsTableWrapper" class="table-wrapper hidden">
@@ -218,13 +226,18 @@
         <div id="usersSubView" class="card">
           <div id="usersFeedback" class="alert alert-success hidden" role="status"></div>
           <div id="usersError" class="alert alert-error hidden" role="alert"></div>
-          <div id="usersLoading" class="loading-row hidden"><span class="spinner"></span>Loading users...</div>
+          <div id="usersLoading" class="skeleton-table hidden" role="status" aria-label="Loading users">
+            <div class="skeleton-row"><div class="skeleton-bar sm"></div><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar sm"></div><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar sm"></div><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div></div>
+          </div>
 
           <div id="usersTableWrapper" class="table-wrapper hidden">
             <table class="data-table">
               <thead>
                 <tr>
                   <th>ID</th>
+                  <th>Name</th>
                   <th>Email</th>
                   <th>Role</th>
                   <th>Department</th>
@@ -278,48 +291,57 @@
         <div class="page-header">
           <div>
             <h1>Ask Knowledge Assistant</h1>
-            <p class="muted small">Query across all company documents, including confidential admin records (stateless, cited).</p>
+            <p class="muted small">Query across all company documents with citations. Remembers your last 5 turns; resets on reload, New Chat, or after 2 hours idle.</p>
           </div>
+          <button id="adminNewChatBtn" type="button" class="btn btn-ghost btn-sm">New Chat</button>
         </div>
 
         <div class="card">
-          <form id="askForm" class="stack-sm">
-            <label class="field">
-              <span>Your Question</span>
-              <textarea
-                id="questionInput"
-                rows="4"
-                maxlength="2000"
-                placeholder="e.g., What is the FY2026 company ARR target or VP salary band?"
-                required
-              ></textarea>
-            </label>
+          <div id="adminChatResetNotice" class="info-note hidden" role="status">
+            Your previous session was idle for over 2 hours, so a new chat session has started. Previous chats remain archived safely.
+          </div>
 
-            <div class="ask-footer">
-              <span id="charCount" class="muted xsmall">0 / 2000</span>
-              <button id="askBtn" type="submit" class="btn btn-amber">Submit Question</button>
+          <div id="adminChatWelcome" class="chat-welcome chat-welcome-admin">
+            <div class="brand-mark brand-mark-lg brand-mark-admin" aria-hidden="true">EK</div>
+            <h3>Admin Knowledge Assistant</h3>
+            <p>Full access across every department and executive document with inline source citations and 5-turn session memory.</p>
+            <div class="suggestion-grid" aria-label="Suggested admin questions">
+              <button type="button" class="suggestion-chip" data-prompt="What is the FY2026 ARR target?">FY2026 ARR target</button>
+              <button type="button" class="suggestion-chip" data-prompt="What is the domestic hotel cap?">Domestic hotel cap</button>
+              <button type="button" class="suggestion-chip" data-prompt="Summarize the external audit timeline">External audit timeline</button>
+              <button type="button" class="suggestion-chip" data-prompt="Who are you and what can you do?">Who are you?</button>
             </div>
-          </form>
+          </div>
+
+          <div id="adminChatThread" class="chat-thread hidden" aria-live="polite"></div>
 
           <div id="askError" class="alert alert-error hidden" role="alert"></div>
-          <div id="askLoading" class="loading-row hidden"><span class="spinner"></span>Searching all documents and generating answer...</div>
-
-          <article id="answerCard" class="answer-card hidden" aria-live="polite">
-            <div>
-              <div class="answer-label">Question</div>
-              <p id="askedQuestionText" class="asked-question"></p>
+          <div id="askLoading" class="thinking-bubble hidden" role="status" aria-live="polite">
+            <span class="ai-dot" aria-hidden="true">EK</span>
+            <div class="thinking-copy">
+              <span>Searching all documents</span>
+              <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
             </div>
+          </div>
 
-            <div>
-              <div class="answer-label">Grounded Answer</div>
-              <div id="answerText" class="answer-body"></div>
-            </div>
+          <form id="askForm" class="chat-composer">
+            <textarea
+              id="questionInput"
+              rows="2"
+              maxlength="2000"
+              placeholder="Ask anything across all company documents, or ask a follow-up..."
+              aria-label="Your question"
+              required
+            ></textarea>
 
-            <div id="citationsSection" class="citations-section hidden">
-              <h3>Source Citations</h3>
-              <ul id="citationsList" class="citations-list"></ul>
+            <div class="ask-footer">
+              <div class="composer-meta">
+                <span id="charCount" class="muted xsmall">0 / 2000</span>
+                <span class="kbd-hint">Enter to send · Shift+Enter for newline</span>
+              </div>
+              <button id="askBtn" type="submit" class="btn btn-amber btn-sm">Ask Assistant →</button>
             </div>
-          </article>
+          </form>
         </div>
       </section>
     </main>
@@ -416,6 +438,11 @@
 
       <form id="addUserForm" class="stack" autocomplete="off">
         <label class="field">
+          <span>Full Name</span>
+          <input id="newUserName" type="text" minlength="2" maxlength="80" placeholder="e.g. Raj Gupta" required />
+        </label>
+
+        <label class="field">
           <span>Email Address</span>
           <input id="newUserEmail" type="email" maxlength="254" placeholder="name@company.com" required />
         </label>
@@ -463,6 +490,11 @@
 
       <form id="editUserForm" class="stack" autocomplete="off">
         <label class="field">
+          <span>Full Name</span>
+          <input id="editUserName" type="text" minlength="2" maxlength="80" required />
+        </label>
+
+        <label class="field">
           <span>Email Address</span>
           <input id="editUserEmail" type="email" maxlength="254" required />
         </label>
@@ -490,6 +522,7 @@
   </div>
 
   <script src="./js/api.js"></script>
+  <script src="./js/ui.js"></script>
   <script src="./js/admin.js"></script>
 </body>
 </html>

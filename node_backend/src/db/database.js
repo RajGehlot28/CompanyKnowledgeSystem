@@ -7,6 +7,7 @@ const logger = require("../logger");
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
@@ -40,6 +41,25 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_documents_allowed_roles ON documents USING GIN(allowed_roles);
+
+CREATE TABLE IF NOT EXISTS chat_history (
+  id BIGSERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
+  parent_id BIGINT REFERENCES chat_history(id) ON DELETE SET NULL,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+  content TEXT NOT NULL,
+  insufficient_context BOOLEAN,
+  sources JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_history_lookup
+  ON chat_history (user_id, conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_history_conversation_id
+  ON chat_history (conversation_id);
+CREATE INDEX IF NOT EXISTS idx_chat_history_user_time
+  ON chat_history (user_id, created_at ASC);
 `;
 
 const MIGRATE_GENERAL_DEPT_SQL = `
@@ -62,6 +82,13 @@ END $$;
 
 const MIGRATE_DROP_SENSITIVITY_SQL = `
 ALTER TABLE documents DROP COLUMN IF EXISTS sensitivity;
+`;
+
+const MIGRATE_USER_NAME_SQL = `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
+UPDATE users
+  SET name = split_part(email, '@', 1)
+  WHERE BTRIM(name) = '' AND email LIKE '%@%';
 `;
 
 const MIGRATE_DYNAMIC_DEPARTMENTS_SQL = `
@@ -212,11 +239,12 @@ class AppDatabase {
     await this.pool.query(MIGRATE_GENERAL_DEPT_SQL);
     await this.pool.query(MIGRATE_DROP_SENSITIVITY_SQL);
     await this.pool.query(MIGRATE_DYNAMIC_DEPARTMENTS_SQL);
+    await this.pool.query(MIGRATE_USER_NAME_SQL);
   }
 
   async findUserByEmail(email) {
     const { rows } = await this.pool.query(
-      "SELECT id, email, password_hash, role, department, created_at FROM users WHERE LOWER(email) = LOWER($1)",
+      "SELECT id, name, email, password_hash, role, department, created_at FROM users WHERE LOWER(email) = LOWER($1)",
       [email]
     );
     return rows[0] || null;
@@ -224,7 +252,7 @@ class AppDatabase {
 
   async findUserById(userId) {
     const { rows } = await this.pool.query(
-      "SELECT id, email, role, department, created_at FROM users WHERE id = $1",
+      "SELECT id, name, email, role, department, created_at FROM users WHERE id = $1",
       [userId]
     );
     return rows[0] || null;
@@ -237,7 +265,7 @@ class AppDatabase {
 
   async listUsers() {
     const { rows } = await this.pool.query(
-      "SELECT id, email, role, department, created_at FROM users ORDER BY id ASC"
+      "SELECT id, name, email, role, department, created_at FROM users ORDER BY id ASC"
     );
     return rows;
   }
@@ -247,16 +275,20 @@ class AppDatabase {
       `UPDATE users
        SET department = $1
        WHERE id = $2
-       RETURNING id, email, role, department, created_at`,
+       RETURNING id, name, email, role, department, created_at`,
       [department, userId]
     );
     return rows[0] || null;
   }
 
-  async updateUserByAdmin(userId, { email, passwordHash, department }) {
+  async updateUserByAdmin(userId, { name, email, passwordHash, department }) {
     const setClauses = [];
     const params = [];
 
+    if (name !== undefined) {
+      params.push(name);
+      setClauses.push(`name = $${params.length}`);
+    }
     if (email !== undefined) {
       params.push(email.toLowerCase());
       setClauses.push(`email = $${params.length}`);
@@ -278,7 +310,7 @@ class AppDatabase {
       `UPDATE users
        SET ${setClauses.join(", ")}
        WHERE id = $${params.length}
-       RETURNING id, email, role, department, created_at`,
+       RETURNING id, name, email, role, department, created_at`,
       params
     );
     return rows[0] || null;
@@ -372,12 +404,15 @@ class AppDatabase {
     return rows[0] ? rows[0].count : 0;
   }
 
-  async createUser(email, passwordHash, role, department = "operations") {
+  async createUser(email, passwordHash, role, department = "operations", name = null) {
+    const cleanEmail = email.toLowerCase();
+    const resolvedName =
+      name && String(name).trim() ? String(name).trim() : cleanEmail.split("@")[0];
     const { rows } = await this.pool.query(
-      `INSERT INTO users (email, password_hash, role, department, created_at)
-       VALUES ($1, $2, $3, $4, NOW())
-       RETURNING id, email, role, department, created_at`,
-      [email.toLowerCase(), passwordHash, role, department]
+      `INSERT INTO users (name, email, password_hash, role, department, created_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       RETURNING id, name, email, role, department, created_at`,
+      [resolvedName, cleanEmail, passwordHash, role, department]
     );
     return rows[0] || null;
   }
@@ -493,6 +528,128 @@ class AppDatabase {
       [documentId]
     );
     return rowCount > 0;
+  }
+
+  async getConversationOwner(conversationId) {
+    const { rows } = await this.pool.query(
+      "SELECT user_id FROM chat_history WHERE conversation_id = $1 LIMIT 1",
+      [conversationId]
+    );
+    return rows[0] ? rows[0].user_id : null;
+  }
+
+  async getRecentMessages(userId, conversationId, limit = 10, maxIdleHours = 2) {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 10, 10));
+    const safeIdleHours = Math.max(1, Number(maxIdleHours) || 2);
+    const { rows } = await this.pool.query(
+      `SELECT role, content, created_at
+       FROM chat_history
+       WHERE user_id = $1 AND conversation_id = $2
+       ORDER BY created_at DESC, id DESC
+       LIMIT $3`,
+      [userId, conversationId, safeLimit]
+    );
+    if (rows.length === 0) {
+      return { expired: false, messages: [] };
+    }
+    const latestMs = new Date(rows[0].created_at).getTime();
+    const cutoffMs = Date.now() - safeIdleHours * 60 * 60 * 1000;
+    if (!Number.isFinite(latestMs) || latestMs < cutoffMs) {
+      return { expired: true, messages: [] };
+    }
+    const messages = rows
+      .slice()
+      .reverse()
+      .map((row) => ({ role: row.role, content: row.content }));
+    return { expired: false, messages };
+  }
+
+  async appendChatMessage({
+    userId,
+    conversationId,
+    parentId = null,
+    role,
+    content,
+    insufficientContext = null,
+    sources = null,
+  }) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO chat_history (
+         user_id, conversation_id, parent_id, role, content, insufficient_context, sources, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW())
+       RETURNING id, user_id, conversation_id, parent_id, role, content, insufficient_context, sources, created_at`,
+      [
+        userId,
+        conversationId,
+        parentId,
+        role,
+        content,
+        insufficientContext,
+        sources !== null ? JSON.stringify(sources) : null,
+      ]
+    );
+    return rows[0] || null;
+  }
+
+  async listChatEmployees({ department = null, search = null } = {}) {
+    const cleanDept = department ? String(department).trim().toLowerCase() : null;
+    const cleanSearch = search ? String(search).trim() : null;
+    const { rows } = await this.pool.query(
+      `SELECT
+         u.id,
+         u.name,
+         u.email,
+         u.role,
+         u.department,
+         u.created_at,
+         COUNT(c.id)::int AS message_count,
+         COUNT(DISTINCT c.conversation_id)::int AS conversation_count,
+         MAX(c.created_at) AS last_message_at
+       FROM users u
+       LEFT JOIN chat_history c ON c.user_id = u.id
+       WHERE ($1::text IS NULL OR u.department = $1)
+         AND (
+           $2::text IS NULL
+           OR LOWER(u.email) LIKE '%' || LOWER($2) || '%'
+           OR LOWER(u.name) LIKE '%' || LOWER($2) || '%'
+         )
+       GROUP BY u.id
+       ORDER BY MAX(c.created_at) DESC NULLS LAST, u.name ASC, u.email ASC`,
+      [cleanDept, cleanSearch]
+    );
+    return rows;
+  }
+
+  async listUserChatMessages(userId, { from = null, to = null, limit = 1000 } = {}) {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 1000, 1000));
+    const conditions = ["user_id = $1"];
+    const params = [userId];
+
+    if (from) {
+      params.push(from);
+      conditions.push(`created_at >= $${params.length}::timestamptz`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`created_at <= $${params.length}::timestamptz`);
+    }
+
+    params.push(safeLimit + 1);
+    const { rows } = await this.pool.query(
+      `SELECT id, user_id, conversation_id, parent_id, role, content, insufficient_context, sources, created_at
+       FROM chat_history
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY created_at ASC, id ASC
+       LIMIT $${params.length}`,
+      params
+    );
+
+    const truncated = rows.length > safeLimit;
+    return {
+      messages: truncated ? rows.slice(0, safeLimit) : rows,
+      truncated,
+    };
   }
 
   async close() {

@@ -21,7 +21,7 @@
         <div id="userAvatar" class="avatar" aria-hidden="true">U</div>
         <div class="user-meta">
           <span id="currentUserName" class="user-name"></span>
-          <span class="xsmall muted">Authenticated session</span>
+          <span id="currentUserEmail" class="xsmall muted">Authenticated session</span>
         </div>
         <span id="currentUserRole" class="badge badge-user">USER</span>
         <span id="currentUserDept" class="badge badge-dept-operations">OPERATIONS</span>
@@ -35,52 +35,62 @@
         <div class="card-header">
           <div>
             <h2 id="qaHeading">Ask Knowledge Assistant</h2>
-            <p id="chatSubtitle" class="muted small">Answers are grounded strictly in documents authorized for your department. Each question is independent.</p>
+            <p id="chatSubtitle" class="muted small">Answers are grounded strictly in documents authorized for your department. Remembers your last 5 turns; resets on reload, New Chat, or after 2 hours idle.</p>
+          </div>
+          <button id="newChatBtn" type="button" class="btn btn-ghost btn-sm">New Chat</button>
+        </div>
+
+        <div id="chatResetNotice" class="info-note hidden" role="status">
+          Your previous session was idle for over 2 hours, so a new chat session has started. Previous chats remain archived safely.
+        </div>
+
+        <div id="chatWelcome" class="chat-welcome">
+          <div class="brand-mark brand-mark-lg" aria-hidden="true">EK</div>
+          <h3>How can I help you today?</h3>
+          <p>Ask questions about Acme Cloud Technologies policies, benefits, processes, or team docs authorized for your role. I remember the last 5 turns in this session.</p>
+          <div class="suggestion-grid" aria-label="Suggested questions">
+            <button type="button" class="suggestion-chip" data-prompt="What is the domestic hotel cap?">Domestic hotel cap</button>
+            <button type="button" class="suggestion-chip" data-prompt="How many paid sick days do employees get per year?">Sick leave policy</button>
+            <button type="button" class="suggestion-chip" data-prompt="What are core collaboration hours?">Core working hours</button>
+            <button type="button" class="suggestion-chip" data-prompt="Who are you and what can you do?">What can you do?</button>
           </div>
         </div>
 
-        <form id="askForm" class="stack-sm">
-          <label class="field">
-            <span>Your Question</span>
-            <textarea
-              id="questionInput"
-              rows="4"
-              maxlength="2000"
-              placeholder="Ask anything covered by your authorized company documents..."
-              required
-            ></textarea>
-          </label>
-
-          <div class="ask-footer">
-            <span id="charCount" class="muted xsmall">0 / 2000</span>
-            <button id="askBtn" type="submit" class="btn btn-primary">Submit Question</button>
-          </div>
-        </form>
+        <div id="chatThread" class="chat-thread hidden" aria-live="polite"></div>
 
         <div id="askError" class="alert alert-error hidden" role="alert"></div>
-        <div id="askLoading" class="loading-row hidden"><span class="spinner"></span>Searching authorized documents and generating answer...</div>
-
-        <article id="answerCard" class="answer-card hidden" aria-live="polite">
-          <div>
-            <div class="answer-label">Question</div>
-            <p id="askedQuestionText" class="asked-question"></p>
+        <div id="askLoading" class="thinking-bubble hidden" role="status" aria-live="polite">
+          <span class="ai-dot" aria-hidden="true">EK</span>
+          <div class="thinking-copy">
+            <span>Searching authorized documents</span>
+            <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
           </div>
+        </div>
 
-          <div>
-            <div class="answer-label">Grounded Answer</div>
-            <div id="answerText" class="answer-body"></div>
-          </div>
+        <form id="askForm" class="chat-composer">
+          <textarea
+            id="questionInput"
+            rows="2"
+            maxlength="2000"
+            placeholder="Ask a question about your authorized company documents, or ask a follow-up..."
+            aria-label="Your question"
+            required
+          ></textarea>
 
-          <div id="citationsSection" class="citations-section hidden">
-            <h3>Source Citations</h3>
-            <ul id="citationsList" class="citations-list"></ul>
+          <div class="ask-footer">
+            <div class="composer-meta">
+              <span id="charCount" class="muted xsmall">0 / 2000</span>
+              <span class="kbd-hint">Enter to send · Shift+Enter for newline</span>
+            </div>
+            <button id="askBtn" type="submit" class="btn btn-primary btn-sm">Ask Assistant →</button>
           </div>
-        </article>
+        </form>
       </section>
     </main>
   </div>
 
   <script src="./js/api.js"></script>
+  <script src="./js/ui.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

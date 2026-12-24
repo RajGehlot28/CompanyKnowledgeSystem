@@ -1,9 +1,11 @@
 """Stateless, document-grounded RAG pipeline with V3 compound query decomposition."""
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import re
 import time
+from typing import Any
 
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
 from app.llm_service import LLMProvider, LLMResult
@@ -12,9 +14,54 @@ from app.query_planner import plan_query
 from app.retriever import VectorRetriever
 from app.schemas import AskResponse, Citation, UserRole
 
+COMPANY_NAME = "Acme Cloud Technologies"
 _MAX_EXCERPT_LEN = 220
 
-SYSTEM_PROMPT = f"""You are a helpful, accurate Enterprise Knowledge Assistant writing directly for end users.
+_GREETING_ONLY_RE = re.compile(
+    r"^(?:hi+|hy+|hey+|hello+|howdy|good\s+(?:morning|afternoon|evening)|greetings)"
+    r"(?:\s+(?:there|team|bot|assistant|ai))?[!.\s,]*$",
+    re.IGNORECASE,
+)
+_THANKS_ONLY_RE = re.compile(
+    r"^(?:thanks?(?:\s+you)?(?:\s+so\s+much|\s+a\s+lot)?|ty|thx|bye|goodbye)[!.\s,]*$",
+    re.IGNORECASE,
+)
+_IDENTITY_ONLY_RE = re.compile(
+    r"^(?:(?:hi+|hy+|hey+|hello+)[,!.\s]+)*"
+    r"(?:who\s+are\s+(?:you|u)|what\s+are\s+(?:you|u)|what(?:'s|\s+is)\s+your\s+name"
+    r"|what\s+can\s+(?:you|u)\s+do|how\s+can\s+(?:you|u)\s+help(?:\s+me)?"
+    r"|tell\s+me\s+about\s+yourself|introduce\s+yourself|help)"
+    r"[?!.\s]*$",
+    re.IGNORECASE,
+)
+
+ASSISTANT_IDENTITY_REPLY = (
+    f"I'm the Enterprise Knowledge Assistant for {COMPANY_NAME}. I answer questions about "
+    "company policies, processes, products, budgets, and team documentation strictly using the "
+    "documents you're authorized to access, and I remember the last 5 turns in this chat session."
+)
+ASSISTANT_GREETING_REPLY = (
+    f"Hi! I'm the Enterprise Knowledge Assistant for {COMPANY_NAME}. Ask me anything about "
+    "the company documents you're authorized to access."
+)
+ASSISTANT_THANKS_REPLY = (
+    "You're welcome! Let me know if you have any other questions about your authorized company documents."
+)
+
+
+def _match_assistant_meta_reply(question: str) -> str | None:
+    """Return a safe built-in reply only for pure greetings/identity/thanks messages."""
+    cleaned = question.strip()
+    if _IDENTITY_ONLY_RE.match(cleaned):
+        return ASSISTANT_IDENTITY_REPLY
+    if _GREETING_ONLY_RE.match(cleaned):
+        return ASSISTANT_GREETING_REPLY
+    if _THANKS_ONLY_RE.match(cleaned):
+        return ASSISTANT_THANKS_REPLY
+    return None
+
+SYSTEM_PROMPT = f"""You are the Enterprise Knowledge Assistant for {COMPANY_NAME}, writing directly for employees and admins.
+Your job is to answer questions about company policies, procedures, products, budgets, and team documentation strictly using the provided Document Context authorized for the user's role. For basic questions about who you are, what company you serve, or what you can do, answer clearly and concisely based on this role.
 
 Strict rules:
 1. Use ONLY the provided Document Context. Do NOT use external knowledge, assumptions, or guesses.
@@ -157,15 +204,37 @@ class RAGPipeline:
         question: str,
         role: UserRole,
         match_roles: list[str] | None = None,
+        history: Sequence[Any] | None = None,
     ) -> AskWithMetricsResult:
-        """Process one independent question and return answer plus token/latency metrics."""
+        """Process one question (with optional short-term session history) and return answer plus metrics."""
         started = time.perf_counter()
         cleaned_question = question.strip()
 
-        # step-1: decompose once (0 extra LLM calls for simple single questions!)
+        # step-0: handle pure greetings/identity questions cleanly without hitting Qdrant or LLM
+        meta_reply = _match_assistant_meta_reply(cleaned_question)
+        if meta_reply is not None:
+            elapsed = int((time.perf_counter() - started) * 1000)
+            return AskWithMetricsResult(
+                response=AskResponse(
+                    answer=meta_reply,
+                    citations=[],
+                    insufficient_context=False,
+                    role=role,
+                ),
+                retrieved_sources=[],
+                prompt_tokens=0,
+                completion_tokens=0,
+                total_tokens=0,
+                llm_calls=0,
+                latency_ms=elapsed,
+                sub_questions=[],
+            )
+
+        # step-1: merged follow-up rewrite + compound split (0 extra LLM calls on Turn-1 single questions)
         plan = await plan_query(
             question=cleaned_question,
             llm_provider=self.llm_provider,
+            history=history,
             enabled=self.enable_query_decomposition,
             max_sub_questions=self.max_sub_questions,
         )
@@ -219,9 +288,16 @@ class RAGPipeline:
                 "exception from the Document Context. Do not mention filenames or repeat the questions:"
             )
         else:
+            effective_question = sub_questions[0]
+            resolved_line = (
+                f"Resolved Question: {effective_question}\n\n"
+                if effective_question.lower() != cleaned_question.lower()
+                else ""
+            )
             user_prompt = (
                 f"Document Context:\n{context_text}\n\n"
                 f"User Question: {cleaned_question}\n\n"
+                f"{resolved_line}"
                 "Check every context block carefully, then answer directly and concisely including "
                 "every fact, limit, condition, or exception directly relevant to the question. "
                 "Do not mention filenames or repeat the question:"
@@ -291,7 +367,13 @@ class RAGPipeline:
         question: str,
         role: UserRole,
         match_roles: list[str] | None = None,
+        history: Sequence[Any] | None = None,
     ) -> AskResponse:
-        """Process a single independent question strictly using authorized documents."""
-        result = await self.ask_with_metrics(question=question, role=role, match_roles=match_roles)
+        """Process a question strictly using authorized documents (with optional short-term history)."""
+        result = await self.ask_with_metrics(
+            question=question,
+            role=role,
+            match_roles=match_roles,
+            history=history,
+        )
         return result.response
