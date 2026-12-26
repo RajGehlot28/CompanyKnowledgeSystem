@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Internal Service Desk Guide
+Document code: FIX-SUP-03 | Fictional sample data
+
+These times apply to employee requests raised with the internal service desk. They do not apply to customer support tickets.
+
+1. INTERNAL TICKET TIMES
+Priority   Definition                          First response    Target resolution
+P1         Company-wide tool outage            20 minutes        5 business hours
+P2         Team blocked with no workaround     90 minutes        1 business day
+P3         Single user issue                   7 business hours  4 business days
+
+2. NEW STARTERS
+Access requests for new starters must be filed 6 business days before the start date.
