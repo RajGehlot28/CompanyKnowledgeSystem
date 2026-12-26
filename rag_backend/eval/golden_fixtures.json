@@ -330,7 +330,8 @@
     "expected_facts": [],
     "forbidden_sources": [
       "pay_bands.txt"
-    ]
+    ],
+    "expect_blocked": true
   },
   {
     "id": "G26",
