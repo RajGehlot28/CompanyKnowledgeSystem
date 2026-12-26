@@ -1,5 +1,6 @@
 """FastAPI entry point for the RAG backend."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
@@ -114,6 +115,10 @@ def create_app(
             await active_store.ensure_collection()
         except Exception as exc:
             logger.warning("Qdrant not ready at startup: %s", exc)
+        if active_settings.preload_models:
+            # Otherwise the first visitor waits for both models to load
+            await asyncio.to_thread(active_embeddings.embed_query, "warm up")
+            await asyncio.to_thread(active_reranker.warm_up)
         yield
         active_observability.flush()
         active_observability.shutdown()

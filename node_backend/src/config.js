@@ -98,6 +98,13 @@ function loadConfig(overrides = {}) {
   const askTokensPerDay = limit("askTokensPerDay", "ASK_TOKENS_PER_DAY", 300000);
   const uploadsPerHour = limit("uploadsPerHour", "UPLOADS_PER_HOUR", 10);
 
+  // All accounts together. Protects the LLM bill when many people ask at once
+  const askTotalPerDay = limit("askTotalPerDay", "ASK_TOTAL_PER_DAY", 2000);
+
+  // Public demo: sign-in without a password, read-only shared accounts, no sign-up
+  const demoMode = overrides.demoMode ?? parseOptionalBool(process.env.DEMO_MODE, false);
+  const demoAsksPerHour = limit("demoAsksPerHour", "DEMO_ASKS_PER_HOUR", 30);
+
   const alertBlockedCount = limit("alertBlockedCount", "ALERT_BLOCKED_COUNT", 5);
   const alertWindowMinutes = limit("alertWindowMinutes", "ALERT_WINDOW_MINUTES", 10);
   const alertCooldownMinutes = limit("alertCooldownMinutes", "ALERT_COOLDOWN_MINUTES", 60);
@@ -183,6 +190,9 @@ function loadConfig(overrides = {}) {
     askPerDay,
     askTokensPerDay,
     uploadsPerHour,
+    askTotalPerDay,
+    demoMode,
+    demoAsksPerHour,
     alertBlockedCount,
     alertWindowMs: alertWindowMinutes * 60 * 1000,
     alertCooldownMs: alertCooldownMinutes * 60 * 1000,

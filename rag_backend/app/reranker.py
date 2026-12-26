@@ -17,6 +17,9 @@ class Reranker(Protocol):
     def rerank(self, query: str, hits: list[SearchHit], top_k: int) -> list[SearchHit]:
         ...
 
+    def warm_up(self) -> None:
+        ...
+
 
 def _with_logit_score(hit: SearchHit, logit: float) -> SearchHit:
     """Copy a hit, replacing its score with the logit squashed to 0..1."""
@@ -29,6 +32,9 @@ class NoOpReranker:
     def rerank(self, query: str, hits: list[SearchHit], top_k: int) -> list[SearchHit]:
         del query
         return hits[:top_k]
+
+    def warm_up(self) -> None:
+        """Nothing to load."""
 
 
 class CrossEncoderReranker:
@@ -43,6 +49,10 @@ class CrossEncoderReranker:
         self.min_score = min_score
         self._model = None
         self._unavailable = False
+
+    def warm_up(self) -> None:
+        """Load the model now instead of on the first question."""
+        self._get_model()
 
     def _get_model(self):
         if self._unavailable:

@@ -5,12 +5,13 @@ const rateLimit = require("express-rate-limit");
 /**
  * Limit requests per logged-in account. Must run after requireAuth.
  * Counts by user id because an email can be changed and an IP can be shared.
+ * `perVisitor` adds the IP, for demo accounts that many people use at once.
  */
-function createUserLimiter({ windowMs, max, message }) {
+function createUserLimiter({ windowMs, max, message, perVisitor = false }) {
   return rateLimit({
     windowMs,
     max,
-    keyGenerator: (req) => `user:${req.user.id}`,
+    keyGenerator: (req) => (perVisitor ? `user:${req.user.id}:${req.ip}` : `user:${req.user.id}`),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: message },

@@ -1,6 +1,7 @@
 "use strict";
 
 const logger = require("../logger");
+const { DEMO_ACCOUNTS } = require("../demo/demoData");
 const { AUDIT_ACTIONS } = require("./auditLog");
 const { EVENT_TYPES } = require("./securityEvents");
 const {
@@ -195,6 +196,15 @@ class AuthService {
       throw new AuthError("Please use the Admin Login page for administrator accounts.", 403);
     }
 
+    return this._issueSession(user);
+  }
+
+  /** Sign a visitor in to one of the shared demo accounts. */
+  async startDemoSession(kind) {
+    const user = await this.database.findUserByEmail(DEMO_ACCOUNTS[kind].email);
+    if (!user) {
+      throw new AuthError("The demo is still starting. Please try again in a minute.", 503);
+    }
     return this._issueSession(user);
   }
 

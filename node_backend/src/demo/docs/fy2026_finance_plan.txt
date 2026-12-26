@@ -1,0 +1,13 @@
+Acme Cloud Technologies - FY2026 Finance Plan
+FICTIONAL SAMPLE DATA. Acme Cloud Technologies is a made-up company.
+
+This plan is for the finance team.
+
+1. TARGETS
+The FY2026 annual recurring revenue (ARR) target is $48 million, up from $36 million in FY2025. The total operating budget is $41 million.
+
+2. PURCHASE APPROVAL
+A department director approves purchases up to $25,000. The VP of Finance approves purchases from $25,001 to $100,000. The CFO approves anything above $100,000.
+
+3. EXTERNAL AUDIT TIMELINE
+Audit planning starts on November 3, 2026. Fieldwork runs from January 11 to February 5, 2027. The auditors deliver the final report by March 12, 2027.
