@@ -209,11 +209,11 @@ sequenceDiagram
 - Qdrant `MatchAny` ACL pre-filtering, uniform neutral refusal (zero existence-oracle leaks), strict context-only `SYSTEM_PROMPT`, `temperature=0.0`, `2000`-char / `10`-message caps, `scrypt` + SHA-256 session cookies, `X-Internal-API-Key`, `helmet` CSP `'self'`, zero `innerHTML`, and IP-based `express-rate-limit` (`30` logins/`15m`, `15` signups/`15m`, `120` API req/`m`).
 
 **Planned Additions for Industry-Ready V6 (mapped to OWASP LLM Top 10 & Auth Hardening):**
-1. **Per-email/account failed-login lockout (Auth Brute-Force Defense):**
+1. **Per-email/account failed-login lockout (Auth Brute-Force Defense):** *(Done)*
    - Add `failed_login_attempts` and `locked_until` columns on `users`.
    - After `5` consecutive failed logins for an email, temporarily lock that account for `15 min` (reset counter on successful login; return a generic error message to prevent account enumeration).
    - Complements existing IP-based `loginLimiter` (stops distributed credential stuffing targeting one employee email).
-2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):**
+2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):** *(Done, except the global circuit breaker)*
    - Add authenticated per-`user_id` rate limiting (e.g., `15` questions/`min`) + configurable daily query/token quota so one account cannot drain the Gemini API budget.
    - Add tighter upload rate limits and per-tenant/global circuit breaker with clean `429 Retry-After` responses.
 3. **Direct prompt-injection & jailbreak screening (OWASP LLM01):**
@@ -230,4 +230,5 @@ sequenceDiagram
    - Automated test pack covering direct/indirect prompt injections, system-prompt extraction, cross-department ACL probing, and delimiter spoofing alongside the `N=80` golden dataset.
 8. **Enterprise governance, CSRF & cloud deployment:**
    - Automated `chat_history` retention/purge policy (configurable `90–365` days) and immutable security audit logs (logins, lockouts, ACL changes, department deletes, blocked injections) ready for SIEM shipping.
-   - CSRF double-submit token / strict `Origin` checks for cross-site production domains, secret manager integration, optional Enterprise SSO (OIDC/SAML) + MFA, and cloud deployment (managed Qdrant + Render/AWS).
+   - Strict `Origin` check and enforced `COOKIE_SECURE` in production *(Done)*.
+   - Remaining: secret manager integration, optional Enterprise SSO (OIDC/SAML) + MFA, and cloud deployment (managed Qdrant + Render/AWS).
