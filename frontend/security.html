@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security Events — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="securityShell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Security Events</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <a href="./admin-dashboard.html?tab=documents" class="nav-item nav-link">
+          Documents &amp; ACLs
+        </a>
+        <a href="./admin-dashboard.html?tab=users" class="nav-item nav-link">
+          Users &amp; Departments
+        </a>
+        <a href="./admin-dashboard.html?tab=ask" class="nav-item nav-link">
+          Ask Knowledge AI
+        </a>
+        <a href="./chat-logs.html" class="nav-item nav-link">
+          Employee Chat Logs
+        </a>
+        <div class="nav-item active">Security Events</div>
+        <a href="./audit.html" class="nav-item nav-link">
+          Audit Log
+        </a>
+        <a href="./eval.html" class="nav-item nav-link">
+          Golden Dataset Eval
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminEmail" class="user-name"></div>
+            <div class="sidebar-user-sub">Administrator</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <main class="admin-content">
+      <div id="securityError" class="alert alert-error hidden" role="alert"></div>
+
+      <section class="stack">
+        <header class="page-header">
+          <div>
+            <h1>Security Events</h1>
+            <p class="muted small">Blocked questions, locked accounts and suspicious uploads.</p>
+          </div>
+          <button id="refreshBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </header>
+
+        <section class="card">
+          <div class="logs-filter-bar">
+            <label class="field logs-filter-search">
+              <span>Search by Email</span>
+              <input id="emailSearch" type="search" maxlength="100" placeholder="name@company.com" />
+            </label>
+            <label class="field logs-filter-dept">
+              <span>Event Type</span>
+              <select id="typeFilter">
+                <option value="">All Events</option>
+              </select>
+            </label>
+          </div>
+          <div class="filter-chips" role="group" aria-label="Time range">
+            <button type="button" class="filter-chip" data-days="7">Last 7 Days</button>
+            <button type="button" class="filter-chip active" data-days="30">Last 30 Days</button>
+            <button type="button" class="filter-chip" data-days="90">Last 90 Days</button>
+          </div>
+        </section>
+
+        <section class="kpi-grid kpi-grid-3" aria-label="Security summary">
+          <div class="kpi-card">
+            <div class="kpi-label">Blocked Questions</div>
+            <div id="kpiBlocked" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Account Lockouts</div>
+            <div id="kpiLocked" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">People Involved</div>
+            <div id="kpiPeople" class="kpi-value">0</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Events per Day</h2>
+            <span class="muted xsmall">Days are in UTC</span>
+          </div>
+          <div id="trendChart" class="trend-chart">
+            <div id="trendTooltip" class="trend-tooltip hidden" role="status"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Event Log</h2>
+          </div>
+          <div id="eventsEmpty" class="empty-state hidden">No security events match these filters.</div>
+          <div id="eventsWrapper" class="table-wrapper hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">User</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col">Question or File</th>
+                </tr>
+              </thead>
+              <tbody id="eventsBody"></tbody>
+            </table>
+          </div>
+          <button id="loadMoreBtn" type="button" class="btn btn-ghost btn-sm hidden">Load More</button>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/ui.js"></script>
+  <script src="./js/security.js"></script>
+  <script src="./js/demo.js"></script>
+</body>
+</html>

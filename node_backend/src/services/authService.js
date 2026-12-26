@@ -1,6 +1,11 @@
 "use strict";
 
+const logger = require("../logger");
+const { DEMO_ACCOUNTS } = require("../demo/demoData");
+const { AUDIT_ACTIONS } = require("./auditLog");
+const { EVENT_TYPES } = require("./securityEvents");
 const {
+  DUMMY_HASH,
   hashPassword,
   verifyPassword,
   generateSessionToken,
@@ -99,9 +104,13 @@ function formatUser(user) {
 }
 
 class AuthService {
-  constructor(database, sessionTtlMs) {
+  constructor(database, { sessionTtlMs, loginMaxAttempts, loginLockMs }, securityEvents, auditLog) {
     this.database = database;
+    this.securityEvents = securityEvents;
+    this.auditLog = auditLog;
     this.sessionTtlMs = sessionTtlMs;
+    this.loginMaxAttempts = loginMaxAttempts;
+    this.loginLockMs = loginLockMs;
   }
 
   async _issueSession(user) {
@@ -153,21 +162,32 @@ class AuthService {
     return this._issueSession(user);
   }
 
+  /**
+   * Returns null for an unknown email, a wrong password and a locked account
+   * alike. The caller must not try to tell them apart.
+   */
   async login(rawEmail, password, portal = null) {
     const email = normalizeEmail(rawEmail);
     if (!email || typeof password !== "string" || password.length === 0) {
       return null;
     }
 
-    const user = await this.database.findUserByEmail(email);
-    if (!user) {
+    const user = await this.database.claimLoginAttempt(
+      email,
+      this.loginMaxAttempts,
+      this.loginLockMs
+    );
+    const valid = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
+    if (!user || !valid) {
+      if (user && user.failed_login_attempts >= this.loginMaxAttempts) {
+        logger.warn(`Locked user ${user.id} after ${user.failed_login_attempts} failed logins.`);
+        this.securityEvents.record({ type: EVENT_TYPES.LOGIN_LOCKED, user });
+        // Not awaited: a slower reply would show that this account exists
+        this.auditLog.record({ action: AUDIT_ACTIONS.ACCOUNT_LOCKED, target: user.email });
+      }
       return null;
     }
-
-    const valid = verifyPassword(password, user.password_hash);
-    if (!valid) {
-      return null;
-    }
+    await this.database.resetLoginAttempts(user.id);
 
     if (portal === "admin" && user.role !== "admin") {
       throw new AuthError("This login page is for administrators only.", 403);
@@ -176,6 +196,15 @@ class AuthService {
       throw new AuthError("Please use the Admin Login page for administrator accounts.", 403);
     }
 
+    return this._issueSession(user);
+  }
+
+  /** Sign a visitor in to one of the shared demo accounts. */
+  async startDemoSession(kind) {
+    const user = await this.database.findUserByEmail(DEMO_ACCOUNTS[kind].email);
+    if (!user) {
+      throw new AuthError("The demo is still starting. Please try again in a minute.", 503);
+    }
     return this._issueSession(user);
   }
 
@@ -288,6 +317,8 @@ class AuthService {
 
     return {
       user: updated,
+      previous: target,
+      passwordChanged,
       reauthRequired: Boolean(passwordChanged && userId === actorUserId),
     };
   }
@@ -303,5 +334,7 @@ module.exports = {
   DEPT_SLUG_RE,
   RESERVED_DEPARTMENTS,
   normalizeDepartmentInput,
+  normalizeEmail,
   computeEffectiveAllowedRoles,
+  EMAIL_RE,
 };

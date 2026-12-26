@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Sales Discount and Refund Guide
+FICTIONAL SAMPLE DATA. Acme Cloud Technologies is a made-up company.
+
+This guide is for the sales team.
+
+1. DISCOUNT APPROVAL
+Account executives may offer a discount of up to 10% without approval. Discounts from 11% to 20% need approval from the Sales Director. Discounts above 20% need approval from the VP of Sales.
+
+2. PLANS AND PRICES
+Starter costs $29 per user per month. Pro costs $79 per user per month and is billed yearly. Enterprise pricing is agreed per contract, with a minimum of 100 users.
+
+3. REFUNDS
+Yearly Pro plans can be refunded in full within 30 days of the first payment. The first monthly payment on Starter can be refunded within 14 days. Enterprise refunds follow the signed contract.

@@ -1,0 +1,8 @@
+.env
+.env.*
+.venv
+venv
+**/__pycache__
+qdrant_storage
+company_docs
+tests

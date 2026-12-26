@@ -1,6 +1,6 @@
 # Enterprise Knowledge Intelligence Platform (V4)
 
-An ACL-enforced, document-grounded enterprise RAG platform with dynamic department management, hybrid retrieval + reranking, bounded short-term session memory, a permanent PostgreSQL chat archive, and a Golden Dataset evaluation workbench.
+An ACL-enforced, document-grounded enterprise RAG platform with dynamic department management, hybrid retrieval + reranking, bounded short-term session memory, a PostgreSQL chat archive (kept 90 days), an audit log, and a Golden Dataset evaluation workbench.
 
 - **Frontend (`frontend/`):** Vanilla HTML, CSS, and JavaScript (no framework/build step, strict `'self'` CSP, safe `textContent` rendering, shared `ui.js` helpers, in-memory TTL caching, shimmer skeletons, and inline non-blocking AI thinking indicators).
   - `/employee.html` — Employee Login & Sign Up (dynamic department picker).
@@ -8,7 +8,7 @@ An ACL-enforced, document-grounded enterprise RAG platform with dynamic departme
   - `/index.html` — Employee Chat Assistant (citations hidden, prompt suggestions, copy button, 5-turn session memory with `New Chat`, auto-reset on reload or 2 hours idle).
   - `/admin-dashboard.html` — Dark-sidebar Admin Console (KPI cards, multi-file upload, live Qdrant/Postgres ACL editing, Users & Departments CRUD + safe force-delete, cited Admin Ask AI).
   - `/eval.html` — Admin-only 1-by-1 Golden Dataset Review Workbench with background runner (defaults to `after_v3_final`).
-- **Node.js Gateway & Auth (`node_backend/`):** Express gateway backed by PostgreSQL (Render Cloud Postgres SSL-ready), `scrypt` password hashing, SHA-256 hashed 7-day session cookies (`SESSION_TTL_HOURS=168`), authoritative DB-backed role/ACL lookup on every request, permanent `chat_history` archive (`user_id` FK, unique `conversation_id`, `parent_id` linking `assistant` → `user`), and `X-Internal-API-Key` proxying to FastAPI.
+- **Node.js Gateway & Auth (`node_backend/`):** Express gateway backed by PostgreSQL (Render Cloud Postgres SSL-ready), `scrypt` password hashing, SHA-256 hashed 7-day session cookies (`SESSION_TTL_HOURS=168`), authoritative DB-backed role/ACL lookup on every request, `chat_history` archive kept for `CHAT_RETENTION_DAYS=90` (`user_id` FK, unique `conversation_id`, `parent_id` linking `assistant` → `user`), and `X-Internal-API-Key` proxying to FastAPI.
 - **Python RAG Backend (`rag_backend/`):** Stateless FastAPI service featuring:
   - Semantic-only chunking (`MIN_CHUNK_SIZE=250`, `CHUNK_SIZE=1000`, `SEMANTIC_SIMILARITY_THRESHOLD=0.55`).
   - Hybrid BM25Okapi + dense vector search (`all-MiniLM-L6-v2`) merged with Reciprocal Rank Fusion (`CANDIDATE_K=15`), strictly ACL pre-filtered in Qdrant (`MatchAny`).
@@ -188,11 +188,18 @@ npm test
 
 ---
 
+## Public Demo
+
+`DEMO_MODE=true` adds "Try as Employee" and "Try as Admin" buttons, made-up documents and read-only accounts. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) to run it on one small AWS server.
+
+---
+
 ## Security Baseline
 
 - `crypto.scrypt` password hashing with unique per-user salts and `crypto.timingSafeEqual` verification.
 - Opaque random session tokens stored in PostgreSQL **only as SHA-256 hashes** (`HttpOnly`, `SameSite=Lax`, configurable `Secure`, 7-day TTL).
 - Authoritative DB-backed `role`, `department`, and `allowed_roles` lookup on every request; client-supplied roles and cross-user `conversation_id`s are rejected/ignored.
 - Admin-only upload/ACL/delete/department/eval routes enforced on **both** Node and Python (`403 Forbidden`) with constant-time verified `X-Internal-API-Key`.
+- Append-only `audit_log` (sign-ins, user, department and document changes, chat views). A database trigger rejects edits and deletes.
 - Uniform neutral refusal message prevents existence-oracle leaks for restricted documents.
 - Strict CSP (`default-src 'self'`, no inline scripts/styles), safe `textContent` rendering (zero `innerHTML`), secret log redaction, and in-memory-only frontend caching.

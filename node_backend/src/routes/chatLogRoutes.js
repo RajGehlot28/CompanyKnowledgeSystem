@@ -2,6 +2,8 @@
 
 const express = require("express");
 const { DEPT_SLUG_RE } = require("../services/authService");
+const { DEMO_EMAILS } = require("../demo/demoData");
+const { AUDIT_ACTIONS } = require("../services/auditLog");
 
 function parseOptionalIsoDate(raw, label) {
   if (raw === undefined || raw === null || String(raw).trim() === "") {
@@ -15,7 +17,7 @@ function parseOptionalIsoDate(raw, label) {
   return { value: new Date(ms).toISOString(), ms };
 }
 
-function createChatLogRouter({ database, requireAuth, requireRole }) {
+function createChatLogRouter({ auditLog, database, requireAuth, requireRole }) {
   const router = express.Router();
 
   // Admin-only employee directory with chat message counts and optional department/email filters
@@ -37,7 +39,10 @@ function createChatLogRouter({ database, requireAuth, requireRole }) {
       const search = rawSearch || null;
 
       const employees = await database.listChatEmployees({ department, search });
-      return res.status(200).json({ employees });
+      // Visitors of the public demo must not read each other's questions
+      return res.status(200).json({
+        employees: employees.filter((employee) => !DEMO_EMAILS.has(employee.email)),
+      });
     } catch (err) {
       return next(err);
     }
@@ -64,13 +69,20 @@ function createChatLogRouter({ database, requireAuth, requireRole }) {
       }
 
       const user = await database.findUserById(userId);
-      if (!user) {
+      if (!user || DEMO_EMAILS.has(user.email)) {
         return res.status(404).json({ error: "User not found." });
       }
 
       const { messages, truncated } = await database.listUserChatMessages(userId, {
         from: fromParsed.value,
         to: toParsed.value,
+      });
+      await auditLog.record({
+        action: AUDIT_ACTIONS.CHATS_VIEWED,
+        actor: req.user,
+        target: user.email,
+        details: { from: fromParsed.value, to: toParsed.value },
+        ip: req.ip,
       });
       return res.status(200).json({
         user,

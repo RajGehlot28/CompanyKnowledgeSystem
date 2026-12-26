@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audit Log — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="auditShell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Audit Log</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <a href="./admin-dashboard.html?tab=documents" class="nav-item nav-link">
+          Documents &amp; ACLs
+        </a>
+        <a href="./admin-dashboard.html?tab=users" class="nav-item nav-link">
+          Users &amp; Departments
+        </a>
+        <a href="./admin-dashboard.html?tab=ask" class="nav-item nav-link">
+          Ask Knowledge AI
+        </a>
+        <a href="./chat-logs.html" class="nav-item nav-link">
+          Employee Chat Logs
+        </a>
+        <a href="./security.html" class="nav-item nav-link">
+          Security Events
+        </a>
+        <div class="nav-item active">Audit Log</div>
+        <a href="./eval.html" class="nav-item nav-link">
+          Golden Dataset Eval
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminEmail" class="user-name"></div>
+            <div class="sidebar-user-sub">Administrator</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <main class="admin-content">
+      <div id="auditError" class="alert alert-error hidden" role="alert"></div>
+
+      <section class="stack">
+        <header class="page-header">
+          <div>
+            <h1>Audit Log</h1>
+            <p class="muted small">Who signed in, what they changed and whose chats they opened. Entries can't be edited or deleted.</p>
+          </div>
+          <button id="refreshBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </header>
+
+        <section class="card">
+          <div class="logs-filter-bar">
+            <label class="field logs-filter-search">
+              <span>Search by Email, File or Department</span>
+              <input id="auditSearch" type="search" maxlength="100" placeholder="name@company.com" />
+            </label>
+            <label class="field logs-filter-dept">
+              <span>Action</span>
+              <select id="actionFilter">
+                <option value="">All Actions</option>
+              </select>
+            </label>
+          </div>
+          <div class="filter-chips" role="group" aria-label="Time range">
+            <button type="button" class="filter-chip" data-days="7">Last 7 Days</button>
+            <button type="button" class="filter-chip active" data-days="30">Last 30 Days</button>
+            <button type="button" class="filter-chip" data-days="365">Last Year</button>
+            <button type="button" class="filter-chip" data-days="">All Time</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div id="auditEmpty" class="empty-state hidden">No entries match these filters.</div>
+          <div id="auditWrapper" class="table-wrapper hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Done By</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">On</th>
+                  <th scope="col">Details</th>
+                  <th scope="col">IP Address</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody"></tbody>
+            </table>
+          </div>
+          <button id="loadMoreBtn" type="button" class="btn btn-ghost btn-sm hidden">Load More</button>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/ui.js"></script>
+  <script src="./js/audit.js"></script>
+  <script src="./js/demo.js"></script>
+</body>
+</html>

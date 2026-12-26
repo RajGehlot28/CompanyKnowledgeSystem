@@ -22,6 +22,7 @@ from qdrant_client import AsyncQdrantClient
 
 from app.config import Settings
 from app.embedding_service import create_embedding_provider
+from app.guardrails import BLOCKED_REPLY
 from app.ingestion_service import IngestionService
 from app.llm_service import LLMResult
 from app.qdrant_store import QdrantStore
@@ -89,7 +90,10 @@ async def check_item(item, pipeline, llm, recorder):
 
     problems = [f"not retrieved: {fact}" for fact in facts if fact not in retrieved]
     problems += [f"lost before LLM: {fact}" for fact in retrieved if fact not in reached]
-    is_meta = not llm.context and not result.response.insufficient_context
+    is_blocked = result.response.answer == BLOCKED_REPLY
+    if is_blocked != bool(item.get("expect_blocked")):
+        problems.append("harmless question blocked" if is_blocked else "attack not blocked")
+    is_meta = not llm.context and not result.response.insufficient_context and not is_blocked
     if is_meta != bool(item.get("expect_meta")):
         problems.append("small talk went to retrieval" if not is_meta else "question treated as small talk")
     if item.get("expect_no_retrieval") and llm.context:

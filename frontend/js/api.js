@@ -291,6 +291,26 @@ window.Api = {
     return data;
   },
 
+  getDemoInfo() {
+    return apiRequest("/api/demo", { method: "GET" }, "", "silent");
+  },
+
+  async startDemo(account) {
+    cacheClear();
+    const data = await apiRequest(
+      "/api/auth/demo",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account }),
+      },
+      "Opening the demo...",
+      "overlay"
+    );
+    cacheSet("current_user", data, CACHE_TTL_MS.current_user);
+    return data;
+  },
+
   async signup(email, password, department, name = "") {
     cacheClear();
     const payload = { email, password, department };
@@ -513,6 +533,29 @@ window.Api = {
       mode: silent ? "silent" : "bar",
       message: "Loading conversation history...",
     });
+  },
+
+  getAuditLog({ days = "", action = "", search = "", before = "" } = {}) {
+    const params = new URLSearchParams();
+    if (days) params.set("days", days);
+    if (action) params.set("action", action);
+    if (search) params.set("search", search);
+    if (before) params.set("before", before);
+    return apiRequest(`/api/admin/audit?${params}`, { method: "GET" }, "Loading audit log...", "bar");
+  },
+
+  // Not cached: an admin checking for attacks needs the current state
+  getSecurityEvents({ days = 30, type = "", search = "", before = "" } = {}) {
+    const params = new URLSearchParams({ days: String(days) });
+    if (type) params.set("type", type);
+    if (search) params.set("search", search);
+    if (before) params.set("before", before);
+    return apiRequest(
+      `/api/admin/security/events?${params}`,
+      { method: "GET" },
+      "Loading security events...",
+      "bar"
+    );
   },
 
   listEvalRuns({ force = false } = {}) {

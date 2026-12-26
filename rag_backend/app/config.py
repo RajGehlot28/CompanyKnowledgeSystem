@@ -84,6 +84,8 @@ class Settings:
     embedding_model: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     embedding_api_key: str = ""
+    # Load the local models at startup instead of on the first question
+    preload_models: bool = False
 
     # LLM configuration (gemini | groq | openai | openai_compatible)
     llm_provider: str = "gemini"
@@ -106,6 +108,8 @@ class Settings:
     # Best search hits per query that are kept even when the reranker scores them low
     rerank_keep_fused: int = 2
     max_context_chars: int = 24000
+    # block | flag (log only, useful when tuning the patterns) | off
+    injection_guard: str = "block"
     use_hybrid_search: bool = True
     reranker_provider: str = "cross_encoder"  # cross_encoder | none
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -130,6 +134,11 @@ class Settings:
     def max_file_size_bytes(self) -> int:
         return self.max_file_size_mb * 1024 * 1024
 
+    @property
+    def private_values(self) -> tuple[str, ...]:
+        """Keys and secrets that must never appear in an answer."""
+        return self._secrets
+
     def validate(self) -> None:
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE.")
@@ -141,6 +150,8 @@ class Settings:
             raise ValueError("EMBEDDING_PROVIDER must be 'sentence_transformers' or 'openai'.")
         if self.reranker_provider not in {"cross_encoder", "none"}:
             raise ValueError("RERANKER_PROVIDER must be 'cross_encoder' or 'none'.")
+        if self.injection_guard not in {"block", "flag", "off"}:
+            raise ValueError("INJECTION_GUARD must be 'block', 'flag', or 'off'.")
         if self.llm_provider not in {"gemini", "groq", "openai", "openai_compatible"}:
             raise ValueError(
                 "LLM_PROVIDER must be 'gemini', 'groq', 'openai', or 'openai_compatible'."
@@ -205,6 +216,7 @@ def load_settings() -> Settings:
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip(),
         embedding_dimension=_get_int("EMBEDDING_DIMENSION", default_dim, minimum=1),
         embedding_api_key=embedding_api_key,
+        preload_models=_get_bool("PRELOAD_MODELS", False),
         llm_provider=llm_provider,
         llm_model=os.getenv("LLM_MODEL", "gemini-3.5-flash-lite").strip(),
         llm_api_key=llm_api_key,
@@ -227,6 +239,7 @@ def load_settings() -> Settings:
         rerank_top_k=_get_int("RERANK_TOP_K", 5, minimum=1),
         rerank_keep_fused=_get_int("RERANK_KEEP_FUSED", 2, minimum=0),
         max_context_chars=_get_int("MAX_CONTEXT_CHARS", 24000, minimum=1000),
+        injection_guard=os.getenv("INJECTION_GUARD", "block").strip().lower(),
         use_hybrid_search=_get_bool("USE_HYBRID_SEARCH", True),
         reranker_provider=os.getenv("RERANKER_PROVIDER", "cross_encoder").strip().lower(),
         reranker_model=os.getenv(

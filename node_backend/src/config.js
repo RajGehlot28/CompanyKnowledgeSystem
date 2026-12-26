@@ -14,6 +14,31 @@ function parsePositiveInt(raw, fallback, name) {
   return value;
 }
 
+function parseNonNegativeInt(raw, fallback, name) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return fallback;
+  }
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`Environment variable ${name} must be zero or a positive integer.`);
+  }
+  return Number(text);
+}
+
+function parseOrigins(raw) {
+  return String(raw || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      try {
+        return new URL(item).origin;
+      } catch {
+        throw new Error(`ALLOWED_ORIGINS contains an invalid URL: ${item}`);
+      }
+    });
+}
+
 function parseOptionalBool(raw, fallback = null) {
   if (raw === undefined || raw === null || String(raw).trim() === "") {
     return fallback;
@@ -57,6 +82,54 @@ function loadConfig(overrides = {}) {
     (process.env.COOKIE_SECURE
       ? process.env.COOKIE_SECURE.trim().toLowerCase() === "true"
       : nodeEnv === "production");
+  const allowInsecureCookies =
+    overrides.allowInsecureCookies ?? parseOptionalBool(process.env.ALLOW_INSECURE_COOKIES, false);
+  const allowedOrigins = parseOrigins(overrides.allowedOrigins ?? process.env.ALLOWED_ORIGINS);
+  const trustProxy =
+    overrides.trustProxy ?? parseNonNegativeInt(process.env.TRUST_PROXY, 0, "TRUST_PROXY");
+
+  const limit = (key, envName, fallback) =>
+    overrides[key] ?? parsePositiveInt(process.env[envName], fallback, envName);
+  const loginMaxAttempts = limit("loginMaxAttempts", "LOGIN_MAX_ATTEMPTS", 5);
+  const loginLockMinutes = limit("loginLockMinutes", "LOGIN_LOCK_MINUTES", 15);
+  const apiRequestsPerMinute = limit("apiRequestsPerMinute", "API_REQUESTS_PER_MINUTE", 120);
+  const askPerMinute = limit("askPerMinute", "ASK_PER_MINUTE", 15);
+  const askPerDay = limit("askPerDay", "ASK_PER_DAY", 200);
+  const askTokensPerDay = limit("askTokensPerDay", "ASK_TOKENS_PER_DAY", 300000);
+  const uploadsPerHour = limit("uploadsPerHour", "UPLOADS_PER_HOUR", 10);
+
+  // All accounts together. Protects the LLM bill when many people ask at once
+  const askTotalPerDay = limit("askTotalPerDay", "ASK_TOTAL_PER_DAY", 2000);
+
+  // Public demo: sign-in without a password, read-only shared accounts, no sign-up
+  const demoMode = overrides.demoMode ?? parseOptionalBool(process.env.DEMO_MODE, false);
+  const demoAsksPerHour = limit("demoAsksPerHour", "DEMO_ASKS_PER_HOUR", 30);
+
+  const alertBlockedCount = limit("alertBlockedCount", "ALERT_BLOCKED_COUNT", 5);
+  const alertWindowMinutes = limit("alertWindowMinutes", "ALERT_WINDOW_MINUTES", 10);
+  const alertCooldownMinutes = limit("alertCooldownMinutes", "ALERT_COOLDOWN_MINUTES", 60);
+
+  const chatRetentionDays = limit("chatRetentionDays", "CHAT_RETENTION_DAYS", 90);
+  const securityEventRetentionDays = limit(
+    "securityEventRetentionDays",
+    "SECURITY_EVENT_RETENTION_DAYS",
+    90
+  );
+
+  // Security alerts are emailed only when SMTP_HOST is set
+  const smtpHost = (overrides.smtpHost ?? process.env.SMTP_HOST ?? "").trim();
+  const smtpPort = overrides.smtpPort ?? parsePositiveInt(process.env.SMTP_PORT, 587, "SMTP_PORT");
+  const smtpUser = (overrides.smtpUser ?? process.env.SMTP_USER ?? "").trim();
+  const smtpPassword = overrides.smtpPassword ?? process.env.SMTP_PASSWORD ?? "";
+  const alertEmailFrom = (process.env.ALERT_EMAIL_FROM || smtpUser).trim();
+  const alertEmailTo = String(overrides.alertEmailTo ?? process.env.ALERT_EMAIL_TO ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (smtpHost && !alertEmailFrom) {
+    throw new Error("Set ALERT_EMAIL_FROM or SMTP_USER so alert emails have a sender.");
+  }
+
   const maxFileSizeMb = parsePositiveInt(process.env.MAX_FILE_SIZE_MB, 10, "MAX_FILE_SIZE_MB");
   const maxFilesPerUpload = parsePositiveInt(
     process.env.MAX_FILES_PER_UPLOAD,
@@ -84,6 +157,12 @@ function loadConfig(overrides = {}) {
     throw new Error("INTERNAL_API_KEY is required in production.");
   }
 
+  if (nodeEnv === "production" && !cookieSecure && !allowInsecureCookies) {
+    throw new Error(
+      "COOKIE_SECURE must be true in production. To run over plain HTTP on your own machine, set ALLOW_INSECURE_COOKIES=true."
+    );
+  }
+
   return Object.freeze({
     nodeEnv,
     port,
@@ -102,6 +181,29 @@ function loadConfig(overrides = {}) {
     sessionCookieName,
     sessionTtlMs: sessionTtlHours * 60 * 60 * 1000,
     cookieSecure,
+    allowedOrigins,
+    trustProxy,
+    loginMaxAttempts,
+    loginLockMs: loginLockMinutes * 60 * 1000,
+    apiRequestsPerMinute,
+    askPerMinute,
+    askPerDay,
+    askTokensPerDay,
+    uploadsPerHour,
+    askTotalPerDay,
+    demoMode,
+    demoAsksPerHour,
+    alertBlockedCount,
+    alertWindowMs: alertWindowMinutes * 60 * 1000,
+    alertCooldownMs: alertCooldownMinutes * 60 * 1000,
+    chatRetentionDays,
+    securityEventRetentionDays,
+    smtpHost,
+    smtpPort,
+    smtpUser,
+    smtpPassword,
+    alertEmailFrom,
+    alertEmailTo,
     maxFileSizeBytes: maxFileSizeMb * 1024 * 1024,
     maxFileSizeMb,
     maxFilesPerUpload,

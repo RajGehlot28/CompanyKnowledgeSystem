@@ -3,6 +3,9 @@
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
+const { AUDIT_ACTIONS, diffFields } = require("../services/auditLog");
+const { EVENT_TYPES } = require("../services/securityEvents");
+const { createUserLimiter } = require("../middleware/rateLimits");
 const { DEPT_SLUG_RE, RESERVED_DEPARTMENTS } = require("../services/authService");
 
 const ALLOWED_EXTENSIONS = new Set([".pdf", ".docx", ".txt"]);
@@ -66,7 +69,16 @@ async function validateMetadataInput(body = {}, database) {
   return { department, allowedRoles };
 }
 
-function createDocumentRouter({ authService, database, ragClient, config, requireAuth, requireRole }) {
+function createDocumentRouter({
+  authService,
+  database,
+  ragClient,
+  config,
+  securityEvents,
+  auditLog,
+  requireAuth,
+  requireRole,
+}) {
   const router = express.Router();
 
   const upload = multer({
@@ -84,6 +96,12 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
       }
       return cb(null, true);
     },
+  });
+
+  const uploadLimiter = createUserLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: config.uploadsPerHour,
+    message: "You've reached the hourly upload limit. Please try again later.",
   });
 
   router.get("/", requireAuth, async (req, res, next) => {
@@ -104,6 +122,7 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
     "/",
     requireAuth,
     requireRole(["admin"]),
+    uploadLimiter,
     upload.array("files", config.maxFilesPerUpload),
     async (req, res, next) => {
       try {
@@ -125,6 +144,26 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
           for (const item of result.results) {
             if (item.status === "uploaded" && item.document) {
               await database.upsertDocument(item.document, req.user.id);
+              await auditLog.record({
+                action: AUDIT_ACTIONS.DOCUMENT_UPLOADED,
+                actor: req.user,
+                target: item.document.filename,
+                details: {
+                  document_id: item.document.document_id,
+                  department: item.document.department,
+                  allowed_roles: item.document.allowed_roles,
+                },
+                ip: req.ip,
+              });
+              const warnings = item.document.warnings || [];
+              if (warnings.length > 0) {
+                securityEvents.record({
+                  type: EVENT_TYPES.UPLOAD_SUSPICIOUS,
+                  user: req.user,
+                  rules: warnings,
+                  excerpt: item.document.filename,
+                });
+              }
             }
           }
         }
@@ -148,11 +187,22 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
       }
 
       const role = await authService.getAuthoritativeRole(req.user.id);
+      const previous = await database.findDocument(documentId);
       // Qdrant first: it enforces access during search, so it must never lag behind
       await ragClient.updateDocumentMetadata(documentId, meta, role);
       const updated = await database.updateDocumentMetadata(documentId, meta);
       if (!updated) {
         return res.status(404).json({ error: "Document not found." });
+      }
+      const changes = previous ? diffFields(previous, updated, ["department", "allowed_roles"]) : {};
+      if (Object.keys(changes).length > 0) {
+        await auditLog.record({
+          action: AUDIT_ACTIONS.DOCUMENT_UPDATED,
+          actor: req.user,
+          target: updated.filename,
+          details: { document_id: documentId, changes },
+          ip: req.ip,
+        });
       }
       return res.status(200).json({ document: updated });
     } catch (err) {
@@ -168,8 +218,16 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
       }
 
       const role = await authService.getAuthoritativeRole(req.user.id);
+      const document = await database.findDocument(documentId);
       const result = await ragClient.deleteDocument(documentId, role);
       await database.deleteDocumentRecord(documentId);
+      await auditLog.record({
+        action: AUDIT_ACTIONS.DOCUMENT_DELETED,
+        actor: req.user,
+        target: document ? document.filename : documentId,
+        details: { document_id: documentId },
+        ip: req.ip,
+      });
       return res.status(200).json(result);
     } catch (err) {
       return next(err);
