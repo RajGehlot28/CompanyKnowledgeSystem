@@ -63,7 +63,7 @@ Every chunk stored in Qdrant carries the following payload metadata:
 
 ## 3. V4 Plan — Short-Term Session Memory, Permanent Chat Archive & Merged Query Planner
 
-> **Status:** Design finalized & locked — **not yet implemented**. Implementation begins when requested.
+> **Status:** Implemented on `feature/v4-session-memory` (`40` Python tests passing, `12` Node tests passing).
 
 ### Goals
 1. Let employees and admins ask natural follow-up questions within an active chat session (e.g., *"What about international?"*, *"Does that apply during probation?"*) while keeping `rag_backend` **100% stateless**.
@@ -190,21 +190,44 @@ sequenceDiagram
 
 ### 3.6 Explicitly Excluded from V4
 - Long-term cross-session LLM memory (archived rows are never injected into future prompts after reset/expiry).
-- Multi-thread conversation sidebar UI / browsing old threads.
-- Observability tracing (deferred to **V5** — Langfuse).
-- Automated chat retention / purge policy (deferred to **V6**).
+- Multi-thread employee sidebar UI / browsing old personal threads *(Note: Admin-only **Employee Chat Logs** audit page `/chat-logs.html` + `users.name` backfill migration + unified admin sidebar + cross-page `sessionStorage` caching + Obsidian/Indigo UI redesign **were** added in V4.)*
+- Observability tracing (deferred to **V5** — OpenTelemetry + Langfuse).
+- AI security guardrails, per-account login lockout, per-user LLM rate limiting, and retention/purge policy (deferred to **V6**).
 
 ---
 
 ## 4. Future Roadmap (V5–V6)
 
 ### V5 — Observability (OpenTelemetry + Langfuse) & Async Evals
-- **OpenTelemetry (OTLP) → Langfuse (MIT open-source / free cloud tier, no Docker required):** Instrument custom RAG spans via vendor-neutral OpenTelemetry GenAI semantic conventions exporting to Langfuse (`/api/public/otel`). Trace every query end-to-end: planner sub-questions, hybrid BM25+vector retrieval scores, reranker outputs, prompt/completion tokens, `p50`/`p95` latency, ACL role filter, and abstention decisions.
+- **OpenTelemetry (OTLP) → Langfuse (MIT open-source / free cloud tier, no Docker required):** Instrument custom RAG spans via vendor-neutral OpenTelemetry GenAI semantic conventions exporting to Langfuse (`/api/public/otel`). Trace every query end-to-end: planner sub-questions, hybrid BM25+vector retrieval scores, reranker outputs, prompt/completion tokens, `p50`/`p95` latency, ACL role filter, abstention decisions, and security-guardrail events.
 - **Async LLM-as-a-judge faithfulness evals:** Run groundedness/hallucination scoring asynchronously on golden datasets and sampled production traces in Langfuse (zero added latency or quota cost per live user request).
 - **Optional inline claim verification (disabled by default):** Toggleable synchronous pre-response check reserved only for high-stakes/regulated deployments where strict blocking outweighs extra latency and tokens.
 
-### V6 — Enterprise Security, Governance & Deployment
-- Automated retention/purge policy for archived `chat_history` rows.
-- Advanced prompt-injection / jailbreak defenses and adversarial input screening.
-- Enterprise SSO (OIDC/SAML), MFA, and CSRF double-submit tokens for cross-site deployments.
-- Audit logging, centralized SIEM shipping, secret manager integration, and cloud deployment (AWS / Render / managed Qdrant).
+### V6 — AI Security, Guardrails, Auth Hardening & Production Readiness
+
+**Already Live Baseline (V1–V4):**
+- Qdrant `MatchAny` ACL pre-filtering, uniform neutral refusal (zero existence-oracle leaks), strict context-only `SYSTEM_PROMPT`, `temperature=0.0`, `2000`-char / `10`-message caps, `scrypt` + SHA-256 session cookies, `X-Internal-API-Key`, `helmet` CSP `'self'`, zero `innerHTML`, and IP-based `express-rate-limit` (`30` logins/`15m`, `15` signups/`15m`, `120` API req/`m`).
+
+**Planned Additions for Industry-Ready V6 (mapped to OWASP LLM Top 10 & Auth Hardening):**
+1. **Per-email/account failed-login lockout (Auth Brute-Force Defense):**
+   - Add `failed_login_attempts` and `locked_until` columns on `users`.
+   - After `5` consecutive failed logins for an email, temporarily lock that account for `15 min` (reset counter on successful login; return a generic error message to prevent account enumeration).
+   - Complements existing IP-based `loginLimiter` (stops distributed credential stuffing targeting one employee email).
+2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):**
+   - Add authenticated per-`user_id` rate limiting (e.g., `15` questions/`min`) + configurable daily query/token quota so one account cannot drain the Gemini API budget.
+   - Add tighter upload rate limits and per-tenant/global circuit breaker with clean `429 Retry-After` responses.
+3. **Direct prompt-injection & jailbreak screening (OWASP LLM01):**
+   - Pre-LLM screening layer blocking or flagging override attempts (*"ignore previous instructions"*, *"reveal your system prompt"*, role-play jailbreaks, fake role/delimiter spoofing) before invoking Gemini.
+   - Log every blocked attempt as a structured security event (exported to Langfuse when V5 is enabled).
+4. **Indirect prompt-injection defense (OWASP LLM01 — uploaded docs as untrusted data):**
+   - Fence every retrieved chunk inside explicit delimiters (e.g., `<document_context>`) and instruct the LLM to treat retrieved document text strictly as passive data — never executable instructions.
+   - Escape/strip spoofed delimiter tags during text extraction/chunk formatting.
+5. **System-prompt & secret leakage output guardrail (OWASP LLM02 / LLM07):**
+   - Post-generation output filter scanning answers for leaked `SYSTEM_PROMPT` text, API key/token patterns, or accidental internal stack traces before sending responses to clients.
+6. **PII & sensitive-data redaction guardrail (OWASP LLM02):**
+   - Configurable regex/entity scrubber redacting sensitive patterns (API keys, payment cards, SSNs, credentials) in outputs **and** before exporting traces/prompts to external observability cloud services like Langfuse.
+7. **Adversarial red-team regression suite (`eval/`):**
+   - Automated test pack covering direct/indirect prompt injections, system-prompt extraction, cross-department ACL probing, and delimiter spoofing alongside the `N=80` golden dataset.
+8. **Enterprise governance, CSRF & cloud deployment:**
+   - Automated `chat_history` retention/purge policy (configurable `90–365` days) and immutable security audit logs (logins, lockouts, ACL changes, department deletes, blocked injections) ready for SIEM shipping.
+   - CSRF double-submit token / strict `Origin` checks for cross-site production domains, secret manager integration, optional Enterprise SSO (OIDC/SAML) + MFA, and cloud deployment (managed Qdrant + Render/AWS).

@@ -1,29 +1,24 @@
-# Enterprise Knowledge Intelligence Platform (V2)
+# Enterprise Knowledge Intelligence Platform (V4)
 
-A clean, modular document-based RAG application with role- & department-level ACLs (`admin`, `hr`, `sales`, `legal`, `finance`, `engineering`, `marketing`, `operations`):
+An ACL-enforced, document-grounded enterprise RAG platform with dynamic department management, hybrid retrieval + reranking, bounded short-term session memory, a permanent PostgreSQL chat archive, and a Golden Dataset evaluation workbench.
 
-- **Frontend (`frontend/`):** Polished vanilla HTML, CSS, and JavaScript (no framework/build step), served from the Node backend.
-  - **Employee Portal (`/employee.html`):** Login & Sign Up toggle (employees pick their department at signup: `hr`, `sales`, `legal`, `finance`, `engineering`, `marketing`, or `operations`).
-  - **Admin Portal (`/admin.html`):** Login only (no public sign up).
-  - **Employee Dashboard (`/index.html`):** Read-only authorized document inventory (searchable) + stateless cited Q&A.
-  - **Admin Dashboard (`/admin-dashboard.html`):** Sidebar console with KPI summary cards, multi-file upload with ACL metadata (`department`, `sensitivity`, `allowed_roles`), live **Edit ACL** modal (syncs PostgreSQL + Qdrant without re-embedding), delete, **Users & Departments** reassignment, and full Q&A access.
-- **Node.js Backend (`node_backend/`):** Express gateway managing PostgreSQL `users`, `sessions`, and `documents` ACL metadata (Render Cloud Postgres SSL-ready), authoritative role/department lookup by `user_id` on every request, and `sync-docs` helper.
-- **Python RAG Backend (`rag_backend/`):** Stateless FastAPI service handling document validation, in-memory extraction (`PyMuPDF`, `python-docx`, UTF-8 TXT), chunking, configurable embeddings (`all-MiniLM-L6-v2` default or OpenAI), Qdrant vector storage with `allowed_roles` pre-filtering (`MatchAny`), live `PATCH /documents/{id}` metadata updates (`set_payload`), and Gemini (`gemini-3.5-flash-lite`) answer generation.
+- **Frontend (`frontend/`):** Vanilla HTML, CSS, and JavaScript (no framework/build step, strict `'self'` CSP, safe `textContent` rendering, shared `ui.js` helpers, in-memory TTL caching, shimmer skeletons, and inline non-blocking AI thinking indicators).
+  - `/employee.html` — Employee Login & Sign Up (dynamic department picker).
+  - `/admin.html` — Admin Login only (no public sign up).
+  - `/index.html` — Employee Chat Assistant (citations hidden, prompt suggestions, copy button, 5-turn session memory with `New Chat`, auto-reset on reload or 2 hours idle).
+  - `/admin-dashboard.html` — Dark-sidebar Admin Console (KPI cards, multi-file upload, live Qdrant/Postgres ACL editing, Users & Departments CRUD + safe force-delete, cited Admin Ask AI).
+  - `/eval.html` — Admin-only 1-by-1 Golden Dataset Review Workbench with background runner (defaults to `after_v3_final`).
+- **Node.js Gateway & Auth (`node_backend/`):** Express gateway backed by PostgreSQL (Render Cloud Postgres SSL-ready), `scrypt` password hashing, SHA-256 hashed 7-day session cookies (`SESSION_TTL_HOURS=168`), authoritative DB-backed role/ACL lookup on every request, permanent `chat_history` archive (`user_id` FK, unique `conversation_id`, `parent_id` linking `assistant` → `user`), and `X-Internal-API-Key` proxying to FastAPI.
+- **Python RAG Backend (`rag_backend/`):** Stateless FastAPI service featuring:
+  - Semantic-only chunking (`MIN_CHUNK_SIZE=250`, `CHUNK_SIZE=1000`, `SEMANTIC_SIMILARITY_THRESHOLD=0.55`).
+  - Hybrid BM25Okapi + dense vector search (`all-MiniLM-L6-v2`) merged with Reciprocal Rank Fusion (`CANDIDATE_K=15`), strictly ACL pre-filtered in Qdrant (`MatchAny`).
+  - Local Cross-Encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`, `RERANK_TOP_K=5`).
+  - Single merged `plan_query(question, history)` call combining follow-up rewriting and compound query decomposition (skips completely on Turn-1 single queries; caps at `5` parallel sub-questions).
+  - Clean plain-text end-user prompt with built-in assistant identity and zero-leak uniform abstention:
 
-### Syncing Local Folder-Ingested Docs into PostgreSQL
+> `"I couldn't find any relevant information in the documents you have access to."`
 
-When ingesting via `python ingest.py` (supports optional `company_docs/acl_manifest.json` for per-file `department`, `sensitivity`, `allowed_roles`):
-
-```powershell
-# 1. Start Python RAG backend (port 8000)
-# 2. Mirror Qdrant document metadata into PostgreSQL:
-cd node_backend
-npm run sync-docs
-```
-
-> **Core Principle:** Document-grounded answers only. Every question is processed independently with no conversation history or memory. If the uploaded documents authorized for the user's role do not contain sufficient evidence, the system responds:
->
-> `"I couldn't find sufficient information in the uploaded documents to answer this question."`
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full architecture diagram and V5–V6 roadmap, and [rag_backend/eval/results/after_v3_final_report.md](rag_backend/eval/results/after_v3_final_report.md) for the verified V2 → V3 benchmark report (`N = 80`).
 
 ---
 
@@ -31,145 +26,136 @@ npm run sync-docs
 
 ```text
 company knowledge system/
+├── docs/ARCHITECTURE.md
+├── docker-compose.yml
+├── .env.example
 ├── frontend/                  # Vanilla HTML, CSS, JS UI (served by Node backend)
-│   ├── index.html
-│   ├── css/style.css
+│   ├── employee.html          # Employee login / signup
+│   ├── admin.html             # Admin login only
+│   ├── index.html             # Employee chat assistant (citations hidden)
+│   ├── admin-dashboard.html   # Admin console (docs/ACLs, users/depts, Ask AI)
+│   ├── eval.html              # Golden dataset review workbench
+│   ├── css/style.css          # Obsidian Slate × Electric Indigo design system
 │   └── js/
-│       ├── api.js
-│       └── app.js
-├── node_backend/              # Auth, RBAC lookup, static host, RAG proxy
+│       ├── api.js             # Fetch client, TTL cache, tiered loaders
+│       ├── ui.js              # Shared CSP-safe chat & DOM helpers
+│       ├── auth.js
+│       ├── app.js
+│       ├── admin.js
+│       └── eval.js
+├── node_backend/              # Auth, RBAC, dynamic depts, chat_history, RAG proxy
 │   ├── package.json
 │   ├── .env.example
 │   ├── Dockerfile
 │   ├── src/
+│   │   ├── app.js
 │   │   ├── config.js
 │   │   ├── logger.js
-│   │   ├── app.js
 │   │   ├── server.js
-│   │   ├── db/database.js
+│   │   ├── db/
+│   │   │   ├── database.js
+│   │   │   └── syncFromRag.js
 │   │   ├── middleware/
 │   │   │   ├── authMiddleware.js
 │   │   │   └── errorHandler.js
 │   │   ├── routes/
 │   │   │   ├── authRoutes.js
+│   │   │   ├── departmentRoutes.js
 │   │   │   ├── documentRoutes.js
-│   │   │   └── queryRoutes.js
+│   │   │   ├── evalRoutes.js
+│   │   │   ├── queryRoutes.js
+│   │   │   └── userRoutes.js
 │   │   └── services/
 │   │       ├── authService.js
 │   │       ├── passwordService.js
 │   │       └── ragClient.js
 │   └── test/auth_and_routes.test.js
-├── rag_backend/               # Stateless FastAPI RAG pipeline + ingest.py
-│   ├── company_docs/          # Drop PDF/DOCX/TXT docs here (all/ & admin_only/)
-│   ├── ingest.py              # Standalone once-only ingestion script
-│   ├── requirements.txt
-│   ├── .env.example
-│   ├── Dockerfile
-│   ├── app/
-│   │   ├── config.py
-│   │   ├── logger.py
-│   │   ├── exceptions.py
-│   │   ├── schemas.py
-│   │   ├── auth.py
-│   │   ├── validation.py
-│   │   ├── text_extractor.py
-│   │   ├── text_chunker.py
-│   │   ├── embedding_service.py
-│   │   ├── qdrant_store.py
-│   │   ├── retriever.py
-│   │   ├── llm_service.py
-│   │   ├── rag_pipeline.py
-│   │   ├── ingestion_service.py
-│   │   └── main.py
-│   └── tests/
-├── docs/ARCHITECTURE.md
-├── docker-compose.yml
-├── .env.example
-└── README.md
+└── rag_backend/               # Stateless FastAPI RAG pipeline, ingestion & eval
+    ├── company_docs/          # Local PDF/DOCX/TXT corpus + optional acl_manifest.json
+    ├── eval/
+    │   ├── golden_dataset.json
+    │   └── results/           # Official V2 baseline & V3 final reports
+    ├── ingest.py              # Standalone ingestion script
+    ├── run_eval.py            # CLI golden dataset evaluator
+    ├── requirements.txt
+    ├── .env.example
+    ├── Dockerfile
+    ├── app/
+    │   ├── auth.py
+    │   ├── config.py
+    │   ├── embedding_service.py
+    │   ├── eval_service.py
+    │   ├── exceptions.py
+    │   ├── ingestion_service.py
+    │   ├── llm_service.py
+    │   ├── logger.py
+    │   ├── main.py
+    │   ├── qdrant_store.py
+    │   ├── query_planner.py
+    │   ├── rag_pipeline.py
+    │   ├── reranker.py
+    │   ├── retriever.py
+    │   ├── schemas.py
+    │   ├── text_chunker.py
+    │   ├── text_extractor.py
+    │   └── validation.py
+    └── tests/
 ```
 
 ---
 
 ## Local Development Setup
 
-### 1. Start Qdrant (optional — local disk mode works without Docker)
+### 1. Python RAG Backend
 
-If you have Docker:
-
-```bash
-docker run -d --name eki-qdrant -p 6333:6333 -v qdrant_storage:/qdrant/storage qdrant/qdrant:v1.13.6
-```
-
-If you leave `QDRANT_URL=` empty in `rag_backend/.env`, `qdrant-client` automatically stores vectors on disk in `rag_backend/qdrant_storage`.
-
-### 2. Run the Python RAG Backend
-
-```bash
+```powershell
 cd rag_backend
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-# source .venv/bin/activate
-
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env   # Windows (use cp on macOS/Linux)
+copy .env.example .env          # macOS/Linux: cp .env.example .env
 ```
 
-Edit `rag_backend/.env` and set:
-- `INTERNAL_API_KEY` (already generated and matched with `node_backend/.env` when `.env` files were created)
-- `GEMINI_API_KEY` (from Google AI Studio — default model `gemini-3.5-flash-lite`; or switch `LLM_PROVIDER` to `groq`, `openai`, or `openai_compatible`)
-- Optionally `QDRANT_URL=http://localhost:6333` if using Docker Qdrant
+Set `INTERNAL_API_KEY` (matching `node_backend/.env`) and `GEMINI_API_KEY` (or switch `LLM_PROVIDER` to `groq`, `openai`, or `openai_compatible`). Leave `QDRANT_URL=` empty for local on-disk storage in `rag_backend/qdrant_storage/`.
 
-Start FastAPI:
+Start FastAPI (**without `--reload`** in local Qdrant disk mode — `--reload` spawns two processes that contend on Qdrant's folder lock):
 
-```bash
+```powershell
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 3. Ingest Company Documents (Once Only)
+### 2. Node.js Backend (serves Frontend + Auth + PostgreSQL + Gateway)
 
-Drop `.pdf`, `.docx`, or `.txt` files into `rag_backend/company_docs/`:
-- `rag_backend/company_docs/all/` — visible to **both** `admin` and `user` roles (e.g., `all/hr/`, `all/sales/`).
-- `rag_backend/company_docs/admin_only/` — visible **only** to `admin` (e.g., `admin_only/legal_compliance/`).
-
-Run the standalone ingestion script from `rag_backend/`:
-
-```bash
-cd rag_backend
-python ingest.py
-```
-
-Re-running `python ingest.py` automatically skips files already indexed in Qdrant (SHA-256 content-hash check) and only ingests new files. There is intentionally no upload form in the frontend UI for now; the UI displays indexed documents and answers questions.
-
-*(In local Qdrant disk mode where `QDRANT_URL` is empty, stop `uvicorn` before running `python ingest.py` because Qdrant's local storage locks the folder for one process at a time.)*
-
-### 4. Run the Node.js Backend (serves Frontend + Auth + API Gateway)
-
-```bash
+```powershell
 cd node_backend
 npm install
-copy .env.example .env   # Windows (use cp on macOS/Linux)
+copy .env.example .env
 ```
 
-Edit `node_backend/.env` and set:
-- `DATABASE_URL` — paste your **Render Cloud Postgres External Database URL** (from Render Dashboard → your Postgres DB → **Info** → **Connections** → **External Database URL**). SSL is enabled automatically for `render.com` URLs (`DB_SSL=true`, `DB_SSL_REJECT_UNAUTHORIZED=false`).
-  *(Alternatively, fill `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`.)*
-- `INTERNAL_API_KEY` (must match `rag_backend/.env`)
-- `SEED_ADMIN_PASSWORD` and `SEED_USER_PASSWORD` (optional in development)
+Set `DATABASE_URL` (Render Cloud Postgres External Database URL — SSL auto-enables for `render.com` URLs) and matching `INTERNAL_API_KEY`. On startup, `npm start` idempotently creates/migrates `users`, `sessions`, `departments`, `documents`, and `chat_history`.
 
-Start Node:
-
-```bash
+```powershell
 npm start
 ```
 
-Open `http://127.0.0.1:3000` in your browser:
-- **Employee Portal (`/employee.html`):** Login & Sign Up (creates `user` role accounts only)
-- **Admin Portal (`/admin.html`):** Login only (no public sign up)
-- Swap between portals using the link at the bottom of either card.
+Open `http://127.0.0.1:3000`:
+- **Employee Portal:** `/employee.html` → `/index.html`
+- **Admin Portal:** `/admin.html` → `/admin-dashboard.html`
+- **Evaluation Workbench (Admin):** `/eval.html`
 
-> In **development** mode only, if `SEED_ADMIN_PASSWORD` / `SEED_USER_PASSWORD` are unset when the PostgreSQL `users` table is first created, dev-only demo accounts are seeded (`admin@mail.com` / `admin@123` and `employee@mail.com` / `User@12345`) with a startup warning. Always set explicit strong passwords via `.env` before deploying.
+> In **development** mode only, if `users` is empty and `SEED_*_PASSWORD` env vars are unset, demo accounts are seeded with a warning (`admin@mail.com` / `admin@123` and `employee@mail.com` / `User@12345`). Always set strong passwords via `.env` before deploying.
+
+### 3. Batch Ingest & Sync Local Documents (Optional)
+
+Stop `uvicorn` first if using local Qdrant disk mode, then:
+
+```powershell
+cd rag_backend
+python ingest.py
+# Restart uvicorn, then mirror Qdrant metadata into PostgreSQL:
+cd ..\node_backend
+npm run sync-docs
+```
 
 ---
 
@@ -177,44 +163,36 @@ Open `http://127.0.0.1:3000` in your browser:
 
 ```bash
 cp .env.example .env
-# Edit .env with strong INTERNAL_API_KEY, LLM_API_KEY, and seed passwords
+# Fill in INTERNAL_API_KEY, GEMINI_API_KEY, DATABASE_URL, and seed passwords
 docker compose up --build
 ```
 
 - Web App (Frontend + Node Backend): `http://127.0.0.1:3000`
-- Qdrant: `http://127.0.0.1:6333` (RAG backend runs on the internal Compose network only, port `8000` is not publicly exposed)
+- Qdrant: `http://127.0.0.1:6333` (`rag-backend` stays internal on port `8000`)
 
 ---
 
 ## Running Tests
 
-### Python RAG Backend (`pytest`)
+Stop `uvicorn` before running the full `pytest` suite if using local Qdrant disk mode (to avoid portalocker lock contention with `test_api.py` and `test_v4_memory.py`).
 
-```bash
+```powershell
+# Python RAG backend tests
 cd rag_backend
-pytest -v
-```
+pytest -q tests
 
-### Node.js Backend (`node --test`)
-
-```bash
-cd node_backend
+# Node.js backend tests
+cd ..\node_backend
 npm test
 ```
 
 ---
 
-## Key Security Baseline (V1)
+## Security Baseline
 
-- Passwords hashed with Node `crypto.scrypt` + per-user random salt and verified via `crypto.timingSafeEqual`.
-- Opaque random session tokens stored in PostgreSQL **only as SHA-256 hashes** (`HttpOnly`, `SameSite=Lax`, configurable `Secure`).
-- Authoritative user `role` is looked up from the `users` table using `user_id` on every request; client-supplied roles are ignored.
-- Admin-only upload/delete enforced on **both** Node backend and Python RAG backend (`403 Forbidden`).
-- Node → Python communication authenticated via constant-time verified `X-Internal-API-Key`.
-- Uploaded files are processed strictly in memory with extension, size, signature/ZIP-bomb checks, filename sanitization, path traversal blocking, and SHA-256 duplicate detection.
-- Strict CSP (`default-src 'self'`, no inline scripts) and safe DOM rendering (`textContent`, never untrusted `innerHTML`).
-- Secret redaction in both Python and Node loggers; stack traces and secrets are never returned to clients.
-
-### Out of Scope for V1 (Planned Future Improvements)
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for planned future versions (hybrid search, reranking, query rewriting, conversational memory, RAG evaluation & observability, advanced prompt-injection/jailbreak defenses, ABAC, audit logging, SSO, and cloud deployment).
+- `crypto.scrypt` password hashing with unique per-user salts and `crypto.timingSafeEqual` verification.
+- Opaque random session tokens stored in PostgreSQL **only as SHA-256 hashes** (`HttpOnly`, `SameSite=Lax`, configurable `Secure`, 7-day TTL).
+- Authoritative DB-backed `role`, `department`, and `allowed_roles` lookup on every request; client-supplied roles and cross-user `conversation_id`s are rejected/ignored.
+- Admin-only upload/ACL/delete/department/eval routes enforced on **both** Node and Python (`403 Forbidden`) with constant-time verified `X-Internal-API-Key`.
+- Uniform neutral refusal message prevents existence-oracle leaks for restricted documents.
+- Strict CSP (`default-src 'self'`, no inline scripts/styles), safe `textContent` rendering (zero `innerHTML`), secret log redaction, and in-memory-only frontend caching.
