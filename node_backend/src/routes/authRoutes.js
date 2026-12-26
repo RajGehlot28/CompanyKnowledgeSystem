@@ -64,7 +64,7 @@ function createAuthRouter({ authService, auditLog, config, requireAuth }) {
         return res.status(400).json({ error: "Email and password are required." });
       }
 
-      // Role field in the body is intentionally ignored — signup is employee-only
+      // Sign-up is for employees only, so a role in the body is ignored
       const result = await authService.signupEmployee(email, password, department, name);
       await auditLog.record({
         action: AUDIT_ACTIONS.SIGNUP,
