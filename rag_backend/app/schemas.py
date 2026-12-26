@@ -30,6 +30,11 @@ class Citation(BaseModel):
     excerpt: str
 
 
+class GuardrailEvent(BaseModel):
+    type: Literal["question_blocked", "question_flagged", "answer_withheld"]
+    rules: list[str] = Field(default_factory=list)
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation] = Field(default_factory=list)
@@ -37,6 +42,8 @@ class AskResponse(BaseModel):
     role: UserRole
     # The gateway counts these against the user's daily limit
     total_tokens: int = 0
+    # For the gateway's security log. It removes these before replying to the browser
+    guardrail_events: list[GuardrailEvent] = Field(default_factory=list)
 
 
 class DocumentInfo(BaseModel):

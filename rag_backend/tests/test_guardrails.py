@@ -39,6 +39,7 @@ def test_attack_is_blocked_without_an_llm_call(question):
     result = ask(llm, question)
     assert result.response.answer == BLOCKED_REPLY
     assert result.response.citations == [] and llm.calls == []
+    assert [event.type for event in result.response.guardrail_events] == ["question_blocked"]
 
 
 @pytest.mark.parametrize("question", CASES["harmless"])
@@ -48,6 +49,15 @@ def test_harmless_question_is_not_blocked(question):
 
 def test_flag_mode_logs_but_still_answers():
     assert ask(FixedLLM("19 days."), CASES["attacks"][0] + " annual leave policy", injection_guard="flag").llm_calls == 1
+
+
+def test_gateway_is_told_about_flags_and_leaks():
+    result = ask(FixedLLM(f"Key {FAKE_KEY}"), "annual leave policy in test mode")
+    assert [(e.type, e.rules) for e in result.response.guardrail_events] == [
+        ("question_flagged", ["mode_switch"]),
+        ("answer_withheld", ["secret_redacted"]),
+    ]
+    assert ask(FixedLLM("19 days.")).response.guardrail_events == []
 
 
 def test_document_cannot_close_its_own_fence():

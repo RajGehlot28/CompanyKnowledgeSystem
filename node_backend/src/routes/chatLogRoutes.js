@@ -2,6 +2,7 @@
 
 const express = require("express");
 const { DEPT_SLUG_RE } = require("../services/authService");
+const { AUDIT_ACTIONS } = require("../services/auditLog");
 
 function parseOptionalIsoDate(raw, label) {
   if (raw === undefined || raw === null || String(raw).trim() === "") {
@@ -15,7 +16,7 @@ function parseOptionalIsoDate(raw, label) {
   return { value: new Date(ms).toISOString(), ms };
 }
 
-function createChatLogRouter({ database, requireAuth, requireRole }) {
+function createChatLogRouter({ auditLog, database, requireAuth, requireRole }) {
   const router = express.Router();
 
   // Admin-only employee directory with chat message counts and optional department/email filters
@@ -71,6 +72,13 @@ function createChatLogRouter({ database, requireAuth, requireRole }) {
       const { messages, truncated } = await database.listUserChatMessages(userId, {
         from: fromParsed.value,
         to: toParsed.value,
+      });
+      await auditLog.record({
+        action: AUDIT_ACTIONS.CHATS_VIEWED,
+        actor: req.user,
+        target: user.email,
+        details: { from: fromParsed.value, to: toParsed.value },
+        ip: req.ip,
       });
       return res.status(200).json({
         user,

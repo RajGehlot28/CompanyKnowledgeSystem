@@ -10,6 +10,9 @@ function createFakePostgresDb(seedUsers = []) {
   const documents = new Map();
   const chatHistory = [];
   const usage = new Map();
+  const securityEvents = [];
+  const alerts = new Map();
+  const auditEntries = [];
   let nextChatId = 1;
   const departments = new Map([
     ["hr", { name: "hr", display_name: "HR", is_document_only: false, created_at: new Date().toISOString() }],
@@ -65,6 +68,86 @@ function createFakePostgresDb(seedUsers = []) {
       const used = usage.get(userId) || { questions: 0, tokens: 0 };
       usage.set(userId, { ...used, tokens: used.tokens + tokens });
     },
+    async recordSecurityEvent({ type, userId, userEmail, rules = [], excerpt = "" }) {
+      securityEvents.push({
+        id: String(securityEvents.length + 1),
+        created_at: new Date().toISOString(),
+        event_type: type,
+        user_id: userId,
+        user_email: userEmail,
+        rules,
+        excerpt,
+      });
+    },
+    async countRecentSecurityEvents(userId, type, windowMs) {
+      return securityEvents.filter(
+        (e) =>
+          e.user_id === userId &&
+          e.event_type === type &&
+          Date.parse(e.created_at) > Date.now() - windowMs
+      ).length;
+    },
+    async claimSecurityAlert(userId, cooldownMs) {
+      if (alerts.has(userId) && alerts.get(userId) > Date.now() - cooldownMs) return false;
+      alerts.set(userId, Date.now());
+      return true;
+    },
+    async releaseSecurityAlert(userId) {
+      alerts.delete(userId);
+    },
+    async listAdminEmails() {
+      return Array.from(users.values()).filter((u) => u.role === "admin").map((u) => u.email);
+    },
+    async getSecurityReport({ type, search }) {
+      const events = securityEvents
+        .filter((e) => (!type || e.event_type === type) && (!search || e.user_email.includes(search)))
+        .reverse();
+      const daily = new Map();
+      for (const e of events) {
+        const key = `${e.created_at.slice(0, 10)}|${e.event_type}`;
+        daily.set(key, (daily.get(key) || 0) + 1);
+      }
+      return {
+        events,
+        has_more: false,
+        daily: Array.from(daily, ([key, count]) => ({
+          day: key.split("|")[0],
+          event_type: key.split("|")[1],
+          count,
+        })),
+        user_count: new Set(events.map((e) => e.user_email)).size,
+      };
+    },
+    async recordAudit({ action, actorId, actorEmail, target, details, ip }) {
+      auditEntries.push({
+        id: String(auditEntries.length + 1),
+        created_at: new Date().toISOString(),
+        action,
+        actor_id: actorId,
+        actor_email: actorEmail,
+        target,
+        details,
+        ip,
+      });
+    },
+    async listAuditLog({ action = null, search = null }) {
+      const entries = auditEntries
+        .filter((e) => !action || e.action === action)
+        .filter((e) => !search || e.actor_email.includes(search) || e.target.includes(search))
+        .reverse();
+      return { entries, has_more: false };
+    },
+    async deleteOldChatMessages(days, batchSize) {
+      const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+      const old = chatHistory.filter((row) => Date.parse(row.created_at) < cutoff).slice(0, batchSize);
+      for (const row of old) chatHistory.splice(chatHistory.indexOf(row), 1);
+      return old.length;
+    },
+    async deleteOldSecurityEvents() {
+      return 0;
+    },
+    _auditEntries: auditEntries,
+    _securityEvents: securityEvents,
     _users: users,
     _usage: usage,
     async findUserById(userId) {
@@ -162,9 +245,9 @@ function createFakePostgresDb(seedUsers = []) {
     },
     async listDocumentsUsingDepartment(name) {
       const target = String(name || "").toLowerCase();
-      return Array.from(documents.values()).filter(
-        (doc) => doc.department === target || (doc.allowed_roles || []).includes(target)
-      );
+      return Array.from(documents.values())
+        .filter((doc) => doc.department === target || (doc.allowed_roles || []).includes(target))
+        .map((doc) => ({ ...doc }));
     },
     async reassignUsersDepartment(fromDept, toDept = "operations") {
       let count = 0;
@@ -234,6 +317,10 @@ function createFakePostgresDb(seedUsers = []) {
       if (isAdmin) return list;
       const set = new Set(allowedRoles);
       return list.filter((d) => d.allowed_roles.some((r) => set.has(r)));
+    },
+    async findDocument(documentId) {
+      const doc = documents.get(documentId);
+      return doc ? { ...doc } : null;
     },
     async updateDocumentMetadata(documentId, { department, allowedRoles }) {
       const doc = documents.get(documentId);
