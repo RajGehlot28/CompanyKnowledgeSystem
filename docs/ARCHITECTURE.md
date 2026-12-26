@@ -198,10 +198,10 @@ sequenceDiagram
 
 ## 4. Future Roadmap (V5–V6)
 
-### V5 — Observability (OpenTelemetry + Langfuse) & Async Evals
-- **OpenTelemetry (OTLP) → Langfuse (MIT open-source / free cloud tier, no Docker required):** Instrument custom RAG spans via vendor-neutral OpenTelemetry GenAI semantic conventions exporting to Langfuse (`/api/public/otel`). Trace every query end-to-end: planner sub-questions, hybrid BM25+vector retrieval scores, reranker outputs, prompt/completion tokens, `p50`/`p95` latency, ACL role filter, abstention decisions, and security-guardrail events.
-- **Async LLM-as-a-judge faithfulness evals:** Run groundedness/hallucination scoring asynchronously on golden datasets and sampled production traces in Langfuse (zero added latency or quota cost per live user request).
-- **Optional inline claim verification (disabled by default):** Toggleable synchronous pre-response check reserved only for high-stakes/regulated deployments where strict blocking outweighs extra latency and tokens.
+### V5 — Observability (OpenTelemetry + Langfuse) & Async Evals *(Implemented & Verified on `feature/v5-langfuse-observability`)*
+- **OpenTelemetry (OTLP) → Langfuse (MIT open-source / free cloud tier, no Docker required):** Instrument custom RAG spans via vendor-neutral OpenTelemetry GenAI semantic conventions exporting to Langfuse (`/api/public/otel`). Trace every query end-to-end: planner sub-questions, hybrid BM25+vector retrieval scores, reranker outputs, prompt/completion tokens, `p50`/`p95` latency, ACL role filter, abstention decisions, and `CAPTURE_RAG_CONTEXT` dev-only context metadata (`retrieved_context` & `llm_context`).
+- **Async LLM-as-a-judge faithfulness & quality evals (Verified):** Configured live evaluation rule (`RAG answer relevance (live)` on `rag.ask`, `environment=development`, `100%` sampling) running 3 categorical evaluators (`answer_relevance`, `groundedness`, `context_sufficiency`), with all verdict labels verified against the test matrix in [LANGFUSE_EVAL_VERIFICATION.md](LANGFUSE_EVAL_VERIFICATION.md).
+- **Optional inline claim verification (disabled by default):** Deferred / kept disabled to avoid synchronous extra latency and token cost when live async Langfuse judges are active.
 
 ### V6 — AI Security, Guardrails, Auth Hardening & Production Readiness
 

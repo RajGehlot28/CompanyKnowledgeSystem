@@ -115,6 +115,13 @@ class Settings:
     max_file_size_mb: int = 10
     max_files_per_upload: int = 10
 
+    # V5 OpenTelemetry -> Langfuse observability (safe no-op when disabled or keys unset)
+    langfuse_enabled: bool = False
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+    capture_rag_context: bool = False
+
     # Secret values registered for log redaction
     _secrets: tuple[str, ...] = field(default=(), repr=False)
 
@@ -158,6 +165,17 @@ def load_settings() -> Settings:
     ).strip()
     internal_api_key = os.getenv("INTERNAL_API_KEY", "").strip()
     qdrant_api_key = os.getenv("QDRANT_API_KEY", "").strip()
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+    langfuse_base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").strip().rstrip("/")
+    langfuse_enabled = _get_bool(
+        "LANGFUSE_ENABLED",
+        bool(langfuse_public_key and langfuse_secret_key),
+    )
+    raw_capture_rag_context = _get_bool("CAPTURE_RAG_CONTEXT", False)
+    # Only record full retrieved/LLM context on spans in local development
+    capture_rag_context = raw_capture_rag_context and app_env == "development"
 
     embedding_provider = os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower()
     default_dim = 384 if embedding_provider == "sentence_transformers" else 1536
@@ -168,11 +186,13 @@ def load_settings() -> Settings:
     )
 
     secrets = tuple(
-        s for s in (internal_api_key, qdrant_api_key, llm_api_key, embedding_api_key) if s
+        s
+        for s in (internal_api_key, qdrant_api_key, llm_api_key, embedding_api_key, langfuse_secret_key)
+        if s
     )
 
     settings = Settings(
-        app_env=os.getenv("APP_ENV", "development").strip().lower(),
+        app_env=app_env,
         host=os.getenv("RAG_HOST", "127.0.0.1").strip(),
         port=_get_int("RAG_PORT", 8000, minimum=1),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
@@ -216,6 +236,11 @@ def load_settings() -> Settings:
         min_similarity_score=_get_float("MIN_SIMILARITY_SCORE", 0.25, minimum=0.0, maximum=1.0),
         max_file_size_mb=_get_int("MAX_FILE_SIZE_MB", 10, minimum=1),
         max_files_per_upload=_get_int("MAX_FILES_PER_UPLOAD", 10, minimum=1),
+        langfuse_enabled=langfuse_enabled,
+        langfuse_public_key=langfuse_public_key,
+        langfuse_secret_key=langfuse_secret_key,
+        langfuse_base_url=langfuse_base_url,
+        capture_rag_context=capture_rag_context,
         _secrets=secrets,
     )
     settings.validate()
