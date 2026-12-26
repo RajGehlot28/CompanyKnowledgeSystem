@@ -1,0 +1,24 @@
+Acme Cloud Technologies - Executive Pay Bands
+Document code: FIX-PAY-01 | Fictional sample data
+
+This document lists pay for leadership levels. It is restricted to administrators and is reviewed once a year by the pay committee.
+
+=====================================================
+1. BASE SALARY BANDS (annual, USD)
+=====================================================
+Level              Band minimum    Band midpoint    Band maximum
+Director           $151,000        $171,000         $191,000
+Vice President     $211,000        $241,000         $271,000
+CEO                $411,000        $461,000         $511,000
+
+=====================================================
+2. ANNUAL BONUS TARGETS
+=====================================================
+Director           12% of base salary
+Vice President     22% of base salary
+CEO                55% of base salary
+
+=====================================================
+3. SEVERANCE
+=====================================================
+Severance for termination without cause: Director 2 months of base, VP 5 months of base, CEO 11 months of base.

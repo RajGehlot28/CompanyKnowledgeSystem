@@ -1,6 +1,7 @@
-"""Local Cross-Encoder reranking to trim hybrid candidates to the top most relevant chunks."""
+"""Reranks retrieved chunks with a local cross-encoder model."""
 
 from dataclasses import replace
+import math
 from typing import Protocol
 
 from app.config import Settings
@@ -15,6 +16,11 @@ class Reranker(Protocol):
 
     def rerank(self, query: str, hits: list[SearchHit], top_k: int) -> list[SearchHit]:
         ...
+
+
+def _with_logit_score(hit: SearchHit, logit: float) -> SearchHit:
+    """Copy a hit, replacing its score with the logit squashed to 0..1."""
+    return replace(hit, score=round(1.0 / (1.0 + math.exp(-logit)), 4))
 
 
 class NoOpReranker:
@@ -76,23 +82,18 @@ class CrossEncoderReranker:
             logger.warning("Reranking failed (%s); keeping RRF rank order.", exc)
             return hits[:top_k]
 
-        # Sort by CrossEncoder logit descending (tie-break by original RRF rank)
+        # Best logit first, falling back to the original order on ties
         scored_hits.sort(key=lambda item: (-item[0], item[1]))
         filtered = [
-            replace(hit, score=round(max(0.0, min(1.0, 1.0 / (1.0 + pow(2.718281828, -score)))), 4))
+            _with_logit_score(hit, score)
             for score, _, hit in scored_hits
             if score >= self.min_score
         ]
         if filtered:
             return filtered[:top_k]
-        # Never discard strong hybrid hits completely solely due to a tight logit cutoff
-        top_raw = scored_hits[0]
-        return [
-            replace(
-                top_raw[2],
-                score=round(max(0.0, min(1.0, 1.0 / (1.0 + pow(2.718281828, -top_raw[0])))), 4),
-            )
-        ]
+        # Everything fell below the cutoff: keep the best one rather than returning nothing
+        best_score, _, best_hit = scored_hits[0]
+        return [_with_logit_score(best_hit, best_score)]
 
 
 def create_reranker(settings: Settings) -> Reranker:

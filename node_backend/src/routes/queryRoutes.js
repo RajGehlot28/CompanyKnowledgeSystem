@@ -5,6 +5,9 @@ const express = require("express");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// The RAG service rejects history messages longer than this
+const MAX_HISTORY_MESSAGE_CHARS = 4000;
+
 function summarizeCitations(citations) {
   if (!Array.isArray(citations)) return [];
   return citations.map((c) => ({
@@ -40,14 +43,12 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
         return res.status(400).json({ error: "Question exceeds the 2000 character limit." });
       }
 
-      // step-1: fetch authoritative role, department, and ACL tags from PostgreSQL
-      // (client-supplied role, department, allowed_roles, and user_id are ignored)
+      // Role and ACL tags always come from the database, never from the request body
       const context = await authService.getAuthoritativeContext(req.user.id);
       if (!context) {
         return res.status(401).json({ error: "Authentication required." });
       }
 
-      // step-2: validate conversation ownership and load bounded short-term history (last 10 msgs)
       const rawConvId = req.body ? req.body.conversation_id : undefined;
       let conversationId = crypto.randomUUID();
       let history = [];
@@ -69,28 +70,29 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
             idleHours
           );
           if (recent.expired) {
-            // Rotate to a fresh conversation_id; archived rows stay permanently in chat_history
-            conversationId = crypto.randomUUID();
-            history = [];
+            // Keep the new conversationId; the old messages stay archived in chat_history
             historyReset = true;
           } else {
             conversationId = candidateId;
-            history = recent.messages;
+            history = recent.messages.map((msg) => ({
+              ...msg,
+              content: msg.content.slice(0, MAX_HISTORY_MESSAGE_CHARS),
+            }));
           }
         } else {
           conversationId = candidateId;
         }
       }
 
-      // step-3: forward question + short-term window + verified ACL tags to stateless Python RAG
       const result = await ragClient.askQuestion(
         question,
         context.role,
         context.allowed_roles,
-        history
+        history,
+        { conversationId, userId: String(req.user.id) }
       );
 
-      // step-4: archive both Q and A rows permanently (parent_id links assistant -> exact user row)
+      // parentId links the answer to the question it replied to
       const userRow = await database.appendChatMessage({
         userId: req.user.id,
         conversationId,

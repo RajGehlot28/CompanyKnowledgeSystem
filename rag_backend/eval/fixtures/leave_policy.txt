@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Leave and Remote Work Policy
+Document code: FIX-LEV-06 | Fictional sample data
+
+This policy covers time away from work and working from home at Acme Cloud Technologies.
+
+1. PAID TIME OFF
+Full-time employees receive 19 days of paid time off per calendar year. Up to 4 unused days carry over and expire on March 31.
+
+2. REMOTE WORK
+Employees may work remotely up to 3 days per week. Tuesday is a mandatory office day for all teams.
+
+3. PARENTAL LEAVE
+Parental leave is 14 weeks at full pay and must be requested 60 days in advance.
