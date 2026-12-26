@@ -23,7 +23,7 @@ class EmbeddingProvider(Protocol):
 
 
 class SentenceTransformerEmbeddingProvider:
-    """Local embedding generation via sentence-transformers (same default as OmniQuery)."""
+    """Local embedding generation via sentence-transformers (the default)."""
 
     def __init__(self, model_name: str = "all-MiniLM-L6-v2", dimension: int = 384) -> None:
         self.model_name = model_name

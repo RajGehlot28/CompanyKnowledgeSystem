@@ -26,7 +26,8 @@ def verify_internal_api_key(
     """Verify the shared internal key using constant-time comparison."""
     if not expected_key:
         raise UnauthorizedError("Internal API authentication is not configured.")
-    if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+    # Compare bytes: compare_digest raises TypeError on non-ASCII strings
+    if not provided_key or not hmac.compare_digest(provided_key.encode(), expected_key.encode()):
         raise UnauthorizedError("Invalid or missing internal API key.")
 
 

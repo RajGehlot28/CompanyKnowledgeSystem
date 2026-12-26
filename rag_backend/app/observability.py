@@ -1,4 +1,4 @@
-"""Vendor-neutral OpenTelemetry (OTLP/HTTP) tracing exported to Langfuse (V5)."""
+"""OpenTelemetry tracing, exported to Langfuse over OTLP/HTTP."""
 
 import base64
 from collections.abc import Iterator, Mapping
@@ -11,32 +11,24 @@ from app.logger import get_logger
 logger = get_logger(__name__)
 
 _MAX_ATTR_LEN = 1200
+_MAX_LIST_ITEMS = 20
 
 
 def _sanitize_attr_value(value: Any, *, max_len: int | None = _MAX_ATTR_LEN) -> Any:
-    """Coerce values to OTel-safe primitives and cap long text payloads unless uncapped."""
-    if value is None:
-        return None
-    if isinstance(value, (bool, int, float)):
+    """Convert a value to something OTel accepts, shortening long text."""
+    if value is None or isinstance(value, (bool, int, float)):
         return value
-    if isinstance(value, str):
-        if max_len is None or len(value) <= max_len:
-            return value
-        return value[: max_len - 3] + "..."
     if isinstance(value, (list, tuple)):
-        items = [str(item) for item in value[:20]]
-        joined = ", ".join(items)
-        if max_len is None or len(joined) <= max_len:
-            return joined
-        return joined[: max_len - 3] + "..."
-    text = str(value)
+        text = ", ".join(str(item) for item in value[:_MAX_LIST_ITEMS])
+    else:
+        text = str(value)
     if max_len is None or len(text) <= max_len:
         return text
     return text[: max_len - 3] + "..."
 
 
 class _NoOpSpan:
-    """Zero-overhead fallback span used when tracing is disabled."""
+    """Stand-in span used when tracing is disabled."""
 
     def set_attribute(self, key: str, value: Any) -> None:
         del key, value
@@ -51,7 +43,7 @@ def set_span_attributes(
     *,
     preserve_length_keys: frozenset[str] | set[str] = frozenset(),
 ) -> None:
-    """Safely attach sanitized non-null attributes to an active OTel span."""
+    """Set attributes on a span, skipping None values. Never raises."""
     if span is None or isinstance(span, _NoOpSpan):
         return
     for key, raw in attrs.items():
@@ -68,7 +60,7 @@ def set_span_attributes(
 
 
 class ObservabilityManager:
-    """Manages OTel TracerProvider exporting spans via OTLP/HTTP to Langfuse."""
+    """Owns the tracer provider. Every method is a no-op when tracing is off."""
 
     def __init__(self, tracer_provider: Any | None = None, enabled: bool = False) -> None:
         self._provider = tracer_provider
@@ -85,7 +77,7 @@ class ObservabilityManager:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ObservabilityManager":
-        """Build an OTLP/HTTP TracerProvider pointing at Langfuse, or safe no-op."""
+        """Create a manager for the configured Langfuse project."""
         if not settings.langfuse_enabled:
             return cls.disabled()
         if not settings.langfuse_public_key or not settings.langfuse_secret_key:
@@ -129,12 +121,15 @@ class ObservabilityManager:
         attributes: Mapping[str, Any] | None = None,
         observation_type: str = "span",
     ) -> Iterator[Any]:
-        """Context manager emitting a nested span with safe attribute & error capture."""
+        """Open a span nested under the current one."""
         if not self.enabled or self._tracer is None:
             yield _NoOpSpan()
             return
 
-        with self._tracer.start_as_current_span(name) as span:
+        # Errors are recorded below; OTel's own handling would log each one twice
+        with self._tracer.start_as_current_span(
+            name, record_exception=False, set_status_on_exception=False
+        ) as span:
             set_span_attributes(span, {"langfuse.observation.type": observation_type})
             if attributes:
                 set_span_attributes(span, attributes)

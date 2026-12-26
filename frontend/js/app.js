@@ -52,7 +52,7 @@ function appendChatTurn(question, data) {
   const turn = document.createElement("article");
   turn.className = "chat-turn";
 
-  // Employee view strictly hides source filenames/citations and shows only the clean answer
+  // Employees see the answer only; citations are shown in the admin console
   turn.appendChild(buildUserBubble("You", question));
   turn.appendChild(buildAssistantBubble(data.answer || "", Boolean(data.insufficient_context)));
   chatThread.appendChild(turn);

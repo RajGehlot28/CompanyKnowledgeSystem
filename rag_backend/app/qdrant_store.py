@@ -1,6 +1,6 @@
-"""Qdrant vector database operations with ACL metadata pre-filtering."""
+"""Qdrant storage for document chunks and their access-control metadata."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 import uuid
@@ -26,6 +26,17 @@ logger = get_logger(__name__)
 
 _UPSERT_BATCH_SIZE = 100
 _SCROLL_BATCH_SIZE = 250
+_METADATA_FIELDS = [
+    "document_id",
+    "filename",
+    "file_type",
+    "upload_timestamp",
+    "content_hash",
+    "department",
+    "allowed_roles",
+    "access_level",
+    "chunk_count",
+]
 
 
 @dataclass(frozen=True)
@@ -56,8 +67,37 @@ class SearchHit:
     score: float
 
 
+def _acl_filter(role: str, match_roles: list[str] | None) -> Filter:
+    """Match chunks whose allowed_roles include any of the caller's tags."""
+    tags = match_roles or (["admin"] if role == "admin" else ["all"])
+    return Filter(must=[FieldCondition(key="allowed_roles", match=MatchAny(any=tags))])
+
+
+def _document_filter(document_id: str) -> Filter:
+    return Filter(
+        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
+    )
+
+
+def _hit_from_payload(payload: dict[str, Any] | None, score: float) -> SearchHit | None:
+    """Build a SearchHit, or None when the stored chunk has no text."""
+    payload = payload or {}
+    text = str(payload.get("text", "")).strip()
+    if not text:
+        return None
+    return SearchHit(
+        text=text,
+        document_id=str(payload.get("document_id", "")),
+        filename=str(payload.get("filename", "unknown")),
+        department=str(payload.get("department", "operations")),
+        page=payload.get("page"),
+        chunk_index=int(payload.get("chunk_index", 0)),
+        score=float(score),
+    )
+
+
 class QdrantStore:
-    """Async Qdrant wrapper handling collection setup, CRUD, ACL updates, and vector search."""
+    """Async wrapper around a single Qdrant collection."""
 
     def __init__(
         self,
@@ -192,7 +232,26 @@ class QdrantStore:
                 metadata.allowed_roles,
             )
         except Exception as exc:
+            await self._discard_partial_document(metadata.document_id)
             raise VectorStoreError("Failed to store document vectors in Qdrant.") from exc
+
+    async def _discard_partial_document(self, document_id: str) -> None:
+        """Remove batches already stored for a failed upload.
+
+        Leftover chunks would stay searchable, and their content hash would make
+        the retry look like a duplicate.
+        """
+        try:
+            await self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=_document_filter(document_id),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not remove partial upload for document_id=%s: %s",
+                document_id,
+                type(exc).__name__,
+            )
 
     async def search(
         self,
@@ -203,15 +262,7 @@ class QdrantStore:
     ) -> list[SearchHit]:
         """Run vector similarity search pre-filtered by authorized ACL tags."""
         await self.ensure_collection()
-        effective_roles = match_roles if match_roles else (["admin"] if role == "admin" else ["all"])
-        role_filter = Filter(
-            must=[
-                FieldCondition(
-                    key="allowed_roles",
-                    match=MatchAny(any=effective_roles),
-                )
-            ]
-        )
+        role_filter = _acl_filter(role, match_roles)
         try:
             response = await self.client.query_points(
                 collection_name=self.collection_name,
@@ -223,41 +274,17 @@ class QdrantStore:
         except Exception as exc:
             raise VectorStoreError("Vector similarity search failed in Qdrant.") from exc
 
-        hits: list[SearchHit] = []
-        for point in response.points:
-            payload: dict[str, Any] = point.payload or {}
-            text = str(payload.get("text", "")).strip()
-            if not text:
-                continue
-            hits.append(
-                SearchHit(
-                    text=text,
-                    document_id=str(payload.get("document_id", "")),
-                    filename=str(payload.get("filename", "unknown")),
-                    department=str(payload.get("department", "operations")),
-                    page=payload.get("page"),
-                    chunk_index=int(payload.get("chunk_index", 0)),
-                    score=float(point.score),
-                )
-            )
-        return hits
+        hits = (_hit_from_payload(point.payload, point.score) for point in response.points)
+        return [hit for hit in hits if hit is not None]
 
     async def scroll_chunks_for_roles(
         self,
         role: str,
         match_roles: list[str] | None = None,
     ) -> list[SearchHit]:
-        """Fetch all authorized chunks for in-memory BM25 scoring (strictly ACL pre-filtered)."""
+        """Fetch every chunk the caller may read, for BM25 scoring in memory."""
         await self.ensure_collection()
-        effective_roles = match_roles if match_roles else (["admin"] if role == "admin" else ["all"])
-        role_filter = Filter(
-            must=[
-                FieldCondition(
-                    key="allowed_roles",
-                    match=MatchAny(any=effective_roles),
-                )
-            ]
-        )
+        role_filter = _acl_filter(role, match_roles)
         hits: list[SearchHit] = []
         offset = None
         try:
@@ -278,21 +305,9 @@ class QdrantStore:
                     with_vectors=False,
                 )
                 for point in points:
-                    payload: dict[str, Any] = point.payload or {}
-                    text = str(payload.get("text", "")).strip()
-                    if not text:
-                        continue
-                    hits.append(
-                        SearchHit(
-                            text=text,
-                            document_id=str(payload.get("document_id", "")),
-                            filename=str(payload.get("filename", "unknown")),
-                            department=str(payload.get("department", "operations")),
-                            page=payload.get("page"),
-                            chunk_index=int(payload.get("chunk_index", 0)),
-                            score=0.0,
-                        )
-                    )
+                    hit = _hit_from_payload(point.payload, score=0.0)
+                    if hit is not None:
+                        hits.append(hit)
                 if offset is None:
                     break
         except Exception as exc:
@@ -319,26 +334,9 @@ class QdrantStore:
         try:
             points, _ = await self.client.scroll(
                 collection_name=self.collection_name,
-                scroll_filter=Filter(
-                    must=[
-                        FieldCondition(
-                            key="document_id",
-                            match=MatchValue(value=document_id),
-                        )
-                    ]
-                ),
+                scroll_filter=_document_filter(document_id),
                 limit=1,
-                with_payload=[
-                    "document_id",
-                    "filename",
-                    "file_type",
-                    "upload_timestamp",
-                    "content_hash",
-                    "department",
-                    "allowed_roles",
-                    "access_level",
-                    "chunk_count",
-                ],
+                with_payload=_METADATA_FIELDS,
                 with_vectors=False,
             )
             if not points:
@@ -367,14 +365,7 @@ class QdrantStore:
                     "allowed_roles": allowed_roles,
                     "access_level": access_level,
                 },
-                points=Filter(
-                    must=[
-                        FieldCondition(
-                            key="document_id",
-                            match=MatchValue(value=document_id),
-                        )
-                    ]
-                ),
+                points=_document_filter(document_id),
             )
             logger.info(
                 "Updated ACL metadata for document_id=%s (dept=%s, allowed=%s)",
@@ -382,16 +373,11 @@ class QdrantStore:
                 department,
                 allowed_roles,
             )
-            return DocumentMetadata(
-                document_id=existing.document_id,
-                filename=existing.filename,
-                file_type=existing.file_type,
-                upload_timestamp=existing.upload_timestamp,
-                content_hash=existing.content_hash,
+            return replace(
+                existing,
                 department=department,
                 allowed_roles=allowed_roles,
                 access_level=access_level,
-                chunk_count=existing.chunk_count,
             )
         except Exception as exc:
             raise VectorStoreError("Failed to update document metadata in Qdrant.") from exc
@@ -405,15 +391,7 @@ class QdrantStore:
         await self.ensure_collection()
         scroll_filter = None
         if role != "admin":
-            effective_roles = match_roles if match_roles else ["all"]
-            scroll_filter = Filter(
-                must=[
-                    FieldCondition(
-                        key="allowed_roles",
-                        match=MatchAny(any=effective_roles),
-                    )
-                ]
-            )
+            scroll_filter = _acl_filter(role, match_roles)
 
         documents: dict[str, DocumentMetadata] = {}
         offset = None
@@ -425,17 +403,7 @@ class QdrantStore:
                     scroll_filter=scroll_filter,
                     limit=_SCROLL_BATCH_SIZE,
                     offset=offset,
-                    with_payload=[
-                        "document_id",
-                        "filename",
-                        "file_type",
-                        "upload_timestamp",
-                        "content_hash",
-                        "department",
-                        "allowed_roles",
-                        "access_level",
-                        "chunk_count",
-                    ],
+                    with_payload=_METADATA_FIELDS,
                     with_vectors=False,
                 )
                 for point in points:
@@ -459,14 +427,7 @@ class QdrantStore:
         try:
             points, _ = await self.client.scroll(
                 collection_name=self.collection_name,
-                scroll_filter=Filter(
-                    must=[
-                        FieldCondition(
-                            key="document_id",
-                            match=MatchValue(value=document_id),
-                        )
-                    ]
-                ),
+                scroll_filter=_document_filter(document_id),
                 limit=1,
                 with_payload=False,
                 with_vectors=False,
@@ -484,14 +445,7 @@ class QdrantStore:
         try:
             await self.client.delete(
                 collection_name=self.collection_name,
-                points_selector=Filter(
-                    must=[
-                        FieldCondition(
-                            key="document_id",
-                            match=MatchValue(value=document_id),
-                        )
-                    ]
-                ),
+                points_selector=_document_filter(document_id),
             )
             logger.info("Deleted vectors for document_id=%s", document_id)
             return True

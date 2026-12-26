@@ -6,6 +6,7 @@ from dataclasses import replace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+import pytest
 
 from app.config import load_settings
 from app.ingestion_service import IngestionService
@@ -613,3 +614,14 @@ def test_capture_rag_context_failure_never_breaks_answer(test_settings, fake_emb
             await store.close()
 
     asyncio.run(scenario())
+
+
+def test_span_records_exception_only_once():
+    obs, exporter = _make_memory_observability()
+    with pytest.raises(RuntimeError):
+        with obs.start_span("rag.ask"):
+            raise RuntimeError("boom")
+
+    span = exporter.get_finished_spans()[0]
+    assert [event.name for event in span.events] == ["exception"]
+    assert span.status.description == "RuntimeError"

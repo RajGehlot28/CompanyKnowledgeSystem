@@ -1,4 +1,4 @@
-"""Semantic text chunking with min/max size guards (single V3 chunking strategy)."""
+"""Splits extracted text into chunks at topic boundaries."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,7 +36,7 @@ def _find_split_point(text: str, start: int, end: int) -> int:
 
 
 def _split_oversized_unit(text: str, max_chunk_size: int, chunk_overlap: int) -> list[str]:
-    """Internal max-size guard for a single giant block exceeding max_chunk_size."""
+    """Split a single block that is longer than max_chunk_size, with overlap."""
     cleaned = text.strip()
     if len(cleaned) <= max_chunk_size:
         return [cleaned] if cleaned else []
