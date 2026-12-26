@@ -8,6 +8,7 @@ const rateLimit = require("express-rate-limit");
 
 const { AuthService } = require("./services/authService");
 const { createAuthMiddleware } = require("./middleware/authMiddleware");
+const { createOriginCheck } = require("./middleware/originCheck");
 const { errorHandler } = require("./middleware/errorHandler");
 const { createAuthRouter } = require("./routes/authRoutes");
 const { createDocumentRouter } = require("./routes/documentRoutes");
@@ -19,13 +20,17 @@ const { createChatLogRouter } = require("./routes/chatLogRoutes");
 
 function createApp({ config, database, ragClient }) {
   const app = express();
-  const authService = new AuthService(database, config.sessionTtlMs);
+  const authService = new AuthService(database, config);
   const { requireAuth, requireRole } = createAuthMiddleware(
     authService,
     config.sessionCookieName
   );
 
   app.disable("x-powered-by");
+  if (config.trustProxy > 0) {
+    // Number of proxies in front of us. Without it every visitor shares the proxy's IP limit
+    app.set("trust proxy", config.trustProxy);
+  }
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -43,17 +48,19 @@ function createApp({ config, database, ragClient }) {
     })
   );
 
-  app.use(express.json({ limit: "64kb" }));
-  app.use(cookieParser());
-
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 120,
+    max: config.apiRequestsPerMinute,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many requests. Please slow down." },
   });
+  // Cheap checks run before any request body is read
   app.use("/api", apiLimiter);
+  app.use("/api", createOriginCheck(config.allowedOrigins));
+
+  app.use(express.json({ limit: "64kb" }));
+  app.use(cookieParser());
 
   app.get("/api/health", async (_req, res) => {
     try {

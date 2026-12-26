@@ -70,6 +70,26 @@ UPDATE documents
   WHERE 'general' = ANY(allowed_roles);
 `;
 
+const MIGRATE_LOGIN_LOCKOUT_AND_USAGE_SQL = `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS usage_daily (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day DATE NOT NULL,
+  questions INTEGER NOT NULL DEFAULT 0,
+  tokens BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);
+`;
+
+// The column's own UNIQUE constraint treats Raj@x.com and raj@x.com as different
+const UNIQUE_EMAIL_INDEX_SQL = `
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_key ON users (LOWER(email));
+`;
+
+const UNIQUE_VIOLATION = "23505";
+
 const MIGRATE_DROP_SENSITIVITY_SQL = `
 ALTER TABLE documents DROP COLUMN IF EXISTS sensitivity;
 `;
@@ -230,6 +250,20 @@ class AppDatabase {
     await this.pool.query(MIGRATE_DROP_SENSITIVITY_SQL);
     await this.pool.query(MIGRATE_DYNAMIC_DEPARTMENTS_SQL);
     await this.pool.query(MIGRATE_USER_NAME_SQL);
+    await this.pool.query(MIGRATE_LOGIN_LOCKOUT_AND_USAGE_SQL);
+    await this._ensureUniqueEmails();
+  }
+
+  async _ensureUniqueEmails() {
+    try {
+      await this.pool.query(UNIQUE_EMAIL_INDEX_SQL);
+    } catch (err) {
+      if (!err || err.code !== UNIQUE_VIOLATION) {
+        throw err;
+      }
+      // Don't take the app down over old data, but someone has to merge the accounts
+      logger.warn("Some accounts have emails that differ only in upper/lower case. Merge them.");
+    }
   }
 
   async findUserByEmail(email) {
@@ -238,6 +272,56 @@ class AppDatabase {
       [email]
     );
     return rows[0] || null;
+  }
+
+  /**
+   * Count a login attempt and return the user, or null if the email is unknown
+   * or locked. Counting before the password is checked means parallel guesses
+   * can't all slip in before the lock is set. Both null cases cost one query, so
+   * response time doesn't show which emails exist.
+   */
+  async claimLoginAttempt(email, maxAttempts, lockMs) {
+    const { rows } = await this.pool.query(
+      `UPDATE users
+       SET failed_login_attempts = CASE WHEN locked_until IS NULL THEN failed_login_attempts + 1 ELSE 1 END,
+           locked_until = CASE
+             WHEN (CASE WHEN locked_until IS NULL THEN failed_login_attempts + 1 ELSE 1 END) >= $2
+             THEN NOW() + $3 * INTERVAL '1 millisecond'
+           END
+       WHERE LOWER(email) = LOWER($1) AND (locked_until IS NULL OR locked_until <= NOW())
+       RETURNING id, name, email, password_hash, role, department, created_at, failed_login_attempts`,
+      [email, maxAttempts, lockMs]
+    );
+    return rows[0] || null;
+  }
+
+  async resetLoginAttempts(userId) {
+    await this.pool.query(
+      "UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1",
+      [userId]
+    );
+  }
+
+  /** Count one question for today (UTC). Returns false once a daily limit is reached. */
+  async claimDailyQuestion(userId, maxQuestions, maxTokens) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO usage_daily (user_id, day, questions)
+       VALUES ($1, (NOW() AT TIME ZONE 'UTC')::date, 1)
+       ON CONFLICT (user_id, day) DO UPDATE SET questions = usage_daily.questions + 1
+       WHERE usage_daily.questions < $2 AND usage_daily.tokens < $3
+       RETURNING questions`,
+      [userId, maxQuestions, maxTokens]
+    );
+    return rows.length > 0;
+  }
+
+  async addDailyTokens(userId, tokens) {
+    await this.pool.query(
+      `INSERT INTO usage_daily (user_id, day, tokens)
+       VALUES ($1, (NOW() AT TIME ZONE 'UTC')::date, $2)
+       ON CONFLICT (user_id, day) DO UPDATE SET tokens = usage_daily.tokens + EXCLUDED.tokens`,
+      [userId, tokens]
+    );
   }
 
   async findUserById(userId) {
@@ -275,6 +359,8 @@ class AppDatabase {
     if (passwordHash !== undefined) {
       params.push(passwordHash);
       setClauses.push(`password_hash = $${params.length}`);
+      // A password reset by an admin also unlocks the account
+      setClauses.push("failed_login_attempts = 0", "locked_until = NULL");
     }
     if (department !== undefined) {
       params.push(department);

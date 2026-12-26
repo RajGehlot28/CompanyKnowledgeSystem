@@ -64,6 +64,8 @@ def test_wrong_label_is_corrected_once():
     result = ask(llm)
     assert result.response.answer == "Enterprise response is 1 hour."
     assert (result.llm_calls, result.total_tokens) == (2, 20)
+    # The gateway reads this to enforce the daily token limit
+    assert result.response.total_tokens == 20
 
 
 def test_answer_says_so_when_the_correction_is_still_wrong():
