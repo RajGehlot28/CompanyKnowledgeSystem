@@ -515,6 +515,29 @@ window.Api = {
     });
   },
 
+  getAuditLog({ days = "", action = "", search = "", before = "" } = {}) {
+    const params = new URLSearchParams();
+    if (days) params.set("days", days);
+    if (action) params.set("action", action);
+    if (search) params.set("search", search);
+    if (before) params.set("before", before);
+    return apiRequest(`/api/admin/audit?${params}`, { method: "GET" }, "Loading audit log...", "bar");
+  },
+
+  // Not cached: an admin checking for attacks needs the current state
+  getSecurityEvents({ days = 30, type = "", search = "", before = "" } = {}) {
+    const params = new URLSearchParams({ days: String(days) });
+    if (type) params.set("type", type);
+    if (search) params.set("search", search);
+    if (before) params.set("before", before);
+    return apiRequest(
+      `/api/admin/security/events?${params}`,
+      { method: "GET" },
+      "Loading security events...",
+      "bar"
+    );
+  },
+
   listEvalRuns({ force = false } = {}) {
     return cachedGet("eval_runs", CACHE_TTL_MS.eval_runs, "/api/eval/runs", {
       force,

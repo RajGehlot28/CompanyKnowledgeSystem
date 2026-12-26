@@ -2,11 +2,12 @@
 
 const express = require("express");
 const rateLimit = require("express-rate-limit");
-const { AuthError } = require("../services/authService");
+const { AuthError, EMAIL_RE, normalizeEmail } = require("../services/authService");
+const { AUDIT_ACTIONS } = require("../services/auditLog");
 
 const VALID_PORTALS = new Set(["admin", "employee"]);
 
-function createAuthRouter({ authService, config, requireAuth }) {
+function createAuthRouter({ authService, auditLog, config, requireAuth }) {
   const router = express.Router();
 
   const loginLimiter = rateLimit({
@@ -41,6 +42,17 @@ function createAuthRouter({ authService, config, requireAuth }) {
     };
   }
 
+  function recordFailedLogin(req, email, reason) {
+    const typed = normalizeEmail(email);
+    return auditLog.record({
+      action: AUDIT_ACTIONS.LOGIN_FAILED,
+      // People sometimes type their password here, so only keep real addresses
+      target: EMAIL_RE.test(typed) ? typed : "(not an email address)",
+      details: { reason },
+      ip: req.ip,
+    });
+  }
+
   router.post("/signup", signupLimiter, async (req, res, next) => {
     try {
       const { name, email, password, department } = req.body || {};
@@ -50,6 +62,13 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
       // Role field in the body is intentionally ignored — signup is employee-only
       const result = await authService.signupEmployee(email, password, department, name);
+      await auditLog.record({
+        action: AUDIT_ACTIONS.SIGNUP,
+        actor: result.user,
+        target: result.user.email,
+        details: { department: result.user.department },
+        ip: req.ip,
+      });
       res.cookie(config.sessionCookieName, result.token, cookieOptions());
       return res.status(201).json({ user: result.user });
     } catch (err) {
@@ -78,13 +97,17 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
       const result = await authService.login(email, password, normalizedPortal);
       if (!result) {
+        await recordFailedLogin(req, email, "wrong_credentials_or_locked");
         return res.status(401).json({ error: loginFailedMessage });
       }
 
+      await auditLog.record({ action: AUDIT_ACTIONS.LOGIN, actor: result.user, ip: req.ip });
       res.cookie(config.sessionCookieName, result.token, cookieOptions());
       return res.status(200).json({ user: result.user });
     } catch (err) {
       if (err instanceof AuthError) {
+        // The password was right, but for the other login page
+        await recordFailedLogin(req, req.body.email, "wrong_login_page");
         return res.status(err.statusCode).json({ error: err.message });
       }
       return next(err);
@@ -94,7 +117,11 @@ function createAuthRouter({ authService, config, requireAuth }) {
   router.post("/logout", async (req, res, next) => {
     try {
       const token = req.cookies ? req.cookies[config.sessionCookieName] : null;
+      const user = await authService.resolveAuthenticatedUser(token);
       await authService.logout(token);
+      if (user) {
+        await auditLog.record({ action: AUDIT_ACTIONS.LOGOUT, actor: user, ip: req.ip });
+      }
       res.clearCookie(config.sessionCookieName, {
         httpOnly: true,
         sameSite: "lax",
