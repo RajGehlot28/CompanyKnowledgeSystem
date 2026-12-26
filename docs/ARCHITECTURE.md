@@ -213,7 +213,7 @@ sequenceDiagram
    - Add `failed_login_attempts` and `locked_until` columns on `users`.
    - After `5` consecutive failed logins for an email, temporarily lock that account for `15 min` (reset counter on successful login; return a generic error message to prevent account enumeration).
    - Complements existing IP-based `loginLimiter` (stops distributed credential stuffing targeting one employee email).
-2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):** *(Done, except the global circuit breaker)*
+2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):** *(Done)*
    - Add authenticated per-`user_id` rate limiting (e.g., `15` questions/`min`) + configurable daily query/token quota so one account cannot drain the Gemini API budget.
    - Add tighter upload rate limits and per-tenant/global circuit breaker with clean `429 Retry-After` responses.
 3. **Direct prompt-injection & jailbreak screening (OWASP LLM01):** *(Done)*
@@ -232,4 +232,4 @@ sequenceDiagram
      - *(Done)* `audit_log` records sign-ins, lockouts, user/department/document changes and admin chat views. A trigger blocks updates and deletes. Admins read it at `/audit.html`. Blocked injections are on the Security Events page.
      - Remaining: ship the audit log to a separate system, since a database owner can still remove the trigger.
    - Strict `Origin` check and enforced `COOKIE_SECURE` in production *(Done)*.
-   - Remaining: secret manager integration and cloud deployment (managed Qdrant + Render/AWS).
+   - Remaining: going live on one AWS server with `docker-compose.aws.yml`, see [DEPLOYMENT.md](DEPLOYMENT.md).

@@ -33,10 +33,36 @@ class SecurityEvents {
       logger.error(`Ignored unknown security event type: ${event.type}`);
       return;
     }
-    const job = this._handle(event)
+    this._runInBackground(() => this._handle(event));
+  }
+
+  _runInBackground(task) {
+    const job = task()
       .catch((err) => logger.error(`Could not process security event: ${err.message}`))
       .finally(() => this.pending.delete(job));
     this.pending.add(job);
+  }
+
+  /** Tell the admins that the daily question limit for everyone is close. */
+  warnAboutTotalLimit(used, max) {
+    logger.warn(`${used} of ${max} questions used today by all accounts together.`);
+    if (!this.mailer) {
+      return;
+    }
+    this._runInBackground(async () => {
+      const to = await this._recipients();
+      if (to.length === 0) return;
+      await this.mailer.send({
+        to,
+        subject: "Daily question limit is close: Enterprise Knowledge Platform",
+        text: [
+          `${used} of ${max} questions were used today by all accounts together.`,
+          "At the limit, questions stop until midnight UTC.",
+          "",
+          "To allow more, raise ASK_TOTAL_PER_DAY.",
+        ].join("\n"),
+      });
+    });
   }
 
   /** Wait for background work. Used on shutdown and in tests. */
@@ -50,7 +76,10 @@ class SecurityEvents {
       userId: user.id,
       userEmail: user.email,
       rules,
-      excerpt: String(excerpt).slice(0, MAX_EXCERPT_CHARS),
+      // Anyone can read this page in the public demo
+      excerpt: this.config.demoMode
+        ? "(hidden in the demo)"
+        : String(excerpt).slice(0, MAX_EXCERPT_CHARS),
     });
 
     if (!this.mailer) {

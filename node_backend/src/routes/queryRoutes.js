@@ -37,13 +37,34 @@ function createQueryRouter({
     windowMs: 60 * 1000,
     max: config.askPerMinute,
     message: "You're asking questions too quickly. Please wait a minute and try again.",
+    perVisitor: config.demoMode,
   });
+  const askLimiters = [askLimiter];
+  if (config.demoMode) {
+    askLimiters.push(
+      createUserLimiter({
+        windowMs: 60 * 60 * 1000,
+        max: config.demoAsksPerHour,
+        message: "You've reached the hourly question limit of this demo. Please try again later.",
+        perVisitor: true,
+      })
+    );
+  }
+
+  function sendDailyLimit(res, what) {
+    const retryAfter = secondsUntilUtcMidnight();
+    const hours = Math.ceil(retryAfter / 3600);
+    res.set("Retry-After", String(retryAfter));
+    return res.status(429).json({
+      error: `${what} It resets in about ${hours} hour${hours === 1 ? "" : "s"}.`,
+    });
+  }
 
   router.post("/chat/new", requireAuth, (_req, res) => {
     return res.status(200).json({ conversation_id: crypto.randomUUID() });
   });
 
-  router.post("/ask", requireAuth, askLimiter, async (req, res, next) => {
+  router.post("/ask", requireAuth, askLimiters, async (req, res, next) => {
     try {
       const rawQuestion = req.body ? req.body.question : "";
       if (typeof rawQuestion !== "string") {
@@ -105,12 +126,15 @@ function createQueryRouter({
         config.askTokensPerDay
       );
       if (!withinDailyLimit) {
-        const retryAfter = secondsUntilUtcMidnight();
-        const hours = Math.ceil(retryAfter / 3600);
-        res.set("Retry-After", String(retryAfter));
-        return res.status(429).json({
-          error: `You've reached today's question limit. It resets in about ${hours} hour${hours === 1 ? "" : "s"}.`,
-        });
+        return sendDailyLimit(res, "You've reached today's question limit.");
+      }
+
+      const usedToday = await database.claimTotalQuestion(config.askTotalPerDay);
+      if (usedToday === null) {
+        return sendDailyLimit(res, "The assistant has answered as many questions as it can today.");
+      }
+      if (usedToday === Math.ceil(config.askTotalPerDay * 0.8)) {
+        securityEvents.warnAboutTotalLimit(usedToday, config.askTotalPerDay);
       }
 
       const {

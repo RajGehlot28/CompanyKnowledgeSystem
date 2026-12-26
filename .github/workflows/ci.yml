@@ -60,3 +60,29 @@ jobs:
           cache-dependency-path: node_backend/package-lock.json
       - run: npm ci
       - run: npm test
+
+  # Builds the real images on the same kind of processor as the AWS server
+  containers:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo
+        run: |
+          {
+            echo "COMPOSE_FILE=docker-compose.yml:docker-compose.aws.yml"
+            echo "SITE_ADDRESS=localhost"
+            echo "GEMINI_API_KEY=not-used"
+            echo "INTERNAL_API_KEY=$(openssl rand -hex 16)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "SEED_USER_PASSWORD=$(openssl rand -hex 16)"
+          } > .env
+          docker compose up -d --build
+      # localhost gets a self-signed certificate
+      - run: bash deploy/smoke-test.sh https://localhost -k
+      - name: Memory use
+        run: docker stats --no-stream
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 60

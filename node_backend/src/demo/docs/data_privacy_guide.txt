@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Data Privacy Guide
+FICTIONAL SAMPLE DATA. Acme Cloud Technologies is a made-up company.
+
+This guide is for the legal team.
+
+1. CUSTOMER DATA REQUESTS
+Answer a customer's request for their personal data within 30 days. Check the person's identity before sharing anything.
+
+2. DATA BREACHES
+Report a suspected breach to the legal team within 1 hour. The legal team notifies the authorities within 72 hours when the law requires it.
+
+3. RETENTION
+Customer support tickets are kept for 24 months. Contracts are kept for 7 years after they end.

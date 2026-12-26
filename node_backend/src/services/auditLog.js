@@ -35,20 +35,23 @@ function diffFields(before, after, fields) {
  * recorded, so a failed write is logged instead of being reported as a failed action.
  */
 class AuditLog {
-  constructor(database) {
+  constructor(database, { hideVisitors = false } = {}) {
     this.database = database;
+    // In the public demo anyone can read the log, so it must not hold personal data
+    this.hideVisitors = hideVisitors;
   }
 
   /** Leave out `actor` for things the system does by itself. Never put passwords in `details`. */
   async record({ action, actor = null, target = "", details = {}, ip = "" }) {
+    const hideTarget = this.hideVisitors && action === AUDIT_ACTIONS.LOGIN_FAILED;
     try {
       await this.database.recordAudit({
         action,
         actorId: actor ? actor.id : null,
         actorEmail: actor ? actor.email : "",
-        target: String(target || "").slice(0, 300),
+        target: hideTarget ? "(hidden in the demo)" : String(target || "").slice(0, 300),
         details,
-        ip: ip || "",
+        ip: this.hideVisitors ? "" : ip || "",
       });
     } catch (err) {
       logger.error(`Could not write audit log entry '${action}': ${err.message}`);

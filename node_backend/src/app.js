@@ -21,13 +21,14 @@ const { createDepartmentRouter } = require("./routes/departmentRoutes");
 const { createEvalRouter } = require("./routes/evalRoutes");
 const { createChatLogRouter } = require("./routes/chatLogRoutes");
 const { createSecurityRouter } = require("./routes/securityRoutes");
+const { createDemoRouter } = require("./routes/demoRoutes");
 const { createAuditRouter } = require("./routes/auditRoutes");
 
 function createApp({ config, database, ragClient, mailer = createMailer(config) }) {
   const app = express();
   const securityEvents = new SecurityEvents({ database, config, mailer });
   app.locals.securityEvents = securityEvents;
-  const auditLog = new AuditLog(database);
+  const auditLog = new AuditLog(database, { hideVisitors: config.demoMode });
   app.locals.auditLog = auditLog;
   const authService = new AuthService(database, config, securityEvents, auditLog);
   const { requireAuth, requireRole } = createAuthMiddleware(
@@ -80,6 +81,7 @@ function createApp({ config, database, ragClient, mailer = createMailer(config) 
     }
   });
 
+  app.use("/api/demo", createDemoRouter({ config }));
   app.use("/api/auth", createAuthRouter({ authService, auditLog, config, requireAuth }));
   app.use(
     "/api/documents",
