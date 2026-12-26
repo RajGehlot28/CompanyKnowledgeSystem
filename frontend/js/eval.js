@@ -98,16 +98,16 @@ function makeBadge(text, className) {
 }
 
 function scoreLabel(score) {
-  if (score === 1 || score === 1.0) return "PASS (1)";
+  if (score === 1) return "PASS (1)";
   if (score === 0.5) return "PARTIAL (0.5)";
-  if (score === 0 || score === 0.0) return "FAIL (0)";
+  if (score === 0) return "FAIL (0)";
   return "UNSCORED";
 }
 
 function scoreClass(score) {
-  if (score === 1 || score === 1.0) return "badge-sens-public";
+  if (score === 1) return "badge-sens-public";
   if (score === 0.5) return "badge-admin";
-  if (score === 0 || score === 0.0) return "badge-sens-confidential";
+  if (score === 0) return "badge-sens-confidential";
   return "badge-user";
 }
 

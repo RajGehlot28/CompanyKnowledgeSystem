@@ -13,9 +13,6 @@ VALID_ROLES: FrozenSet[str] = frozenset({"admin", "user"})
 EMPLOYEE_DEPARTMENTS: FrozenSet[str] = frozenset(
     {"hr", "sales", "legal", "finance", "engineering", "marketing", "operations"}
 )
-VALID_DEPARTMENTS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"executive"}
-VALID_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"admin", "all"}
-EMPLOYEE_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"all"}
 RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
     {"admin", "all", "general", "user", "public", "internal", "confidential", "system", "none"}
 )
@@ -97,7 +94,7 @@ class Settings:
     llm_timeout_seconds: int = 30
     eval_judge_model: str = "gemini-3.5-flash-lite"
 
-    # Ingestion & retrieval parameters (V3 semantic chunking, hybrid RRF, reranking, decomposition)
+    # Ingestion and retrieval
     chunk_size: int = 1000
     chunk_overlap: int = 150
     min_chunk_size: int = 250
@@ -115,7 +112,7 @@ class Settings:
     max_file_size_mb: int = 10
     max_files_per_upload: int = 10
 
-    # V5 OpenTelemetry -> Langfuse observability (safe no-op when disabled or keys unset)
+    # Tracing (disabled unless both Langfuse keys are set)
     langfuse_enabled: bool = False
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
@@ -173,9 +170,8 @@ def load_settings() -> Settings:
         "LANGFUSE_ENABLED",
         bool(langfuse_public_key and langfuse_secret_key),
     )
-    raw_capture_rag_context = _get_bool("CAPTURE_RAG_CONTEXT", False)
-    # Only record full retrieved/LLM context on spans in local development
-    capture_rag_context = raw_capture_rag_context and app_env == "development"
+    # Traces would contain document text, so never allow this outside development
+    capture_rag_context = _get_bool("CAPTURE_RAG_CONTEXT", False) and app_env == "development"
 
     embedding_provider = os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower()
     default_dim = 384 if embedding_provider == "sentence_transformers" else 1536

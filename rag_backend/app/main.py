@@ -1,4 +1,4 @@
-"""FastAPI application entry point for the Enterprise Knowledge RAG backend (V4)."""
+"""FastAPI entry point for the RAG backend."""
 
 from contextlib import asynccontextmanager
 
@@ -45,7 +45,7 @@ def create_app(
     reranker: Reranker | None = None,
     observability: ObservabilityManager | None = None,
 ) -> FastAPI:
-    """Create and wire the FastAPI app (injectable dependencies for tests)."""
+    """Create the FastAPI app. Tests can pass in fakes for any dependency."""
     active_settings = settings or load_settings()
     configure_logging(level=active_settings.log_level, secrets=active_settings._secrets)
 
@@ -83,6 +83,19 @@ def create_app(
         rerank_top_k=active_settings.rerank_top_k,
         observability=active_observability,
     )
+
+    def _build_pipeline() -> RAGPipeline:
+        return RAGPipeline(
+            retriever=retriever,
+            llm_provider=_get_llm(),
+            enable_query_decomposition=active_settings.enable_query_decomposition,
+            max_sub_questions=active_settings.max_sub_questions,
+            observability=active_observability,
+            model_name=active_settings.llm_model,
+            provider_name=active_settings.llm_provider,
+            capture_rag_context=active_settings.capture_rag_context,
+        )
+
     ingestion_service = IngestionService(
         settings=active_settings,
         embedding_provider=active_embeddings,
@@ -225,16 +238,7 @@ def create_app(
                 raise ValidationError("Allowed roles mismatch between header and body.")
             match_roles = body_roles
 
-        pipeline = RAGPipeline(
-            retriever=retriever,
-            llm_provider=_get_llm(),
-            enable_query_decomposition=active_settings.enable_query_decomposition,
-            max_sub_questions=active_settings.max_sub_questions,
-            observability=active_observability,
-            model_name=active_settings.llm_model,
-            provider_name=active_settings.llm_provider,
-            capture_rag_context=active_settings.capture_rag_context,
-        )
+        pipeline = _build_pipeline()
         raw_session_id = (http_request.headers.get("X-Conversation-Id") or "").strip()[:100] or None
         raw_user_id = (http_request.headers.get("X-User-Id") or "").strip()[:64] or None
         history_payload = [msg.model_dump() for msg in request.history]
@@ -264,16 +268,7 @@ def create_app(
         request: EvalRunItemRequest,
         _: Role = Depends(get_admin_role),
     ):
-        pipeline = RAGPipeline(
-            retriever=retriever,
-            llm_provider=_get_llm(),
-            enable_query_decomposition=active_settings.enable_query_decomposition,
-            max_sub_questions=active_settings.max_sub_questions,
-            observability=active_observability,
-            model_name=active_settings.llm_model,
-            provider_name=active_settings.llm_provider,
-            capture_rag_context=active_settings.capture_rag_context,
-        )
+        pipeline = _build_pipeline()
         return await active_eval_service.run_item(
             run_id=run_id,
             item_id=request.item_id,

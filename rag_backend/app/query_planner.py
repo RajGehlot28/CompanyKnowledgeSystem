@@ -1,4 +1,4 @@
-"""Bounded compound-query detection and single-call LLM decomposition + follow-up rewriting (V3/V4)."""
+"""Splits compound questions and rewrites follow-ups into standalone search queries."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from app.llm_service import LLMProvider, LLMResult
+from app.llm_service import LLMProvider, generate_with_usage
 from app.logger import get_logger
 from app.observability import ObservabilityManager, set_span_attributes
 
@@ -54,7 +54,7 @@ Rules:
 
 @dataclass(frozen=True)
 class QueryPlan:
-    """Planned retrieval sub-questions alongside planner LLM token usage."""
+    """Search queries for one question, plus what the planner call cost."""
 
     sub_questions: list[str]
     prompt_tokens: int = 0
@@ -64,7 +64,7 @@ class QueryPlan:
 
 
 def is_likely_compound_query(question: str) -> bool:
-    """Fast local check so simple single questions skip the planner LLM call (saves tokens)."""
+    """Cheap regex check so single questions can skip the planner LLM call."""
     cleaned = question.strip()
     if cleaned.count("?") >= 2:
         return True
@@ -149,12 +149,12 @@ async def plan_query(
     model_name: str = "",
     provider_name: str = "",
 ) -> QueryPlan:
-    """Plan 1..max_sub_questions standalone search queries in 0 calls (Turn-1 single) or 1 call (follow-up/compound)."""
+    """Turn a question into search queries, using at most one LLM call."""
     obs = observability or ObservabilityManager.disabled()
     cleaned = question.strip()
     clean_history = _normalize_history(history)
 
-    # Skip planner completely when there is no history and query is a simple standalone question
+    # Nothing to rewrite or split, so don't spend an LLM call
     if not clean_history and (not enabled or not is_likely_compound_query(cleaned)):
         with obs.start_span(
             "rag.plan_query",
@@ -195,39 +195,28 @@ async def plan_query(
         observation_type="generation",
     ) as span:
         try:
-            generate_with_usage = getattr(llm_provider, "generate_with_usage", None)
-            if callable(generate_with_usage):
-                res: LLMResult = await generate_with_usage(system_prompt, user_prompt)
-                raw_reply = res.content
-                prompt_tokens = res.prompt_tokens
-                completion_tokens = res.completion_tokens
-                total_tokens = res.total_tokens
-            else:
-                raw_reply = await llm_provider.generate(system_prompt, user_prompt)
-                prompt_tokens = 0
-                completion_tokens = 0
-                total_tokens = 0
+            reply = await generate_with_usage(llm_provider, system_prompt, user_prompt)
         except Exception as exc:
             logger.warning("Query planner failed (%s); falling back to original question.", exc)
             set_span_attributes(span, {"planner.fallback": True, "planner.sub_questions": [cleaned]})
             return QueryPlan(sub_questions=[cleaned])
 
-        sub_questions = _parse_sub_questions(raw_reply, fallback=cleaned, max_sub_questions=cap)
+        sub_questions = _parse_sub_questions(reply.content, fallback=cleaned, max_sub_questions=cap)
         set_span_attributes(
             span,
             {
                 "planner.sub_question_count": len(sub_questions),
                 "planner.sub_questions": sub_questions,
                 "output.value": sub_questions,
-                "gen_ai.usage.input_tokens": prompt_tokens,
-                "gen_ai.usage.output_tokens": completion_tokens,
-                "gen_ai.usage.total_tokens": total_tokens,
+                "gen_ai.usage.input_tokens": reply.prompt_tokens,
+                "gen_ai.usage.output_tokens": reply.completion_tokens,
+                "gen_ai.usage.total_tokens": reply.total_tokens,
             },
         )
         return QueryPlan(
             sub_questions=sub_questions,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
+            prompt_tokens=reply.prompt_tokens,
+            completion_tokens=reply.completion_tokens,
+            total_tokens=reply.total_tokens,
             llm_calls=1,
         )

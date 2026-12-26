@@ -148,9 +148,8 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
       }
 
       const role = await authService.getAuthoritativeRole(req.user.id);
-      // step-1: update Qdrant payload live (zero re-embedding)
+      // Qdrant first: it enforces access during search, so it must never lag behind
       await ragClient.updateDocumentMetadata(documentId, meta, role);
-      // step-2: persist authoritative ACL metadata in PostgreSQL
       const updated = await database.updateDocumentMetadata(documentId, meta);
       if (!updated) {
         return res.status(404).json({ error: "Document not found." });

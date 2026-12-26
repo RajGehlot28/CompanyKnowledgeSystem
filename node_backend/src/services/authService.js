@@ -20,20 +20,14 @@ const RESERVED_DEPARTMENTS = new Set([
   "system",
   "none",
 ]);
-const EMPLOYEE_DEPARTMENTS = new Set([
-  "hr",
-  "sales",
-  "legal",
-  "finance",
-  "engineering",
-  "marketing",
-  "operations",
-]);
-const DOCUMENT_DEPARTMENTS = new Set([
-  ...EMPLOYEE_DEPARTMENTS,
-  "executive",
-]);
-const VALID_ACL_TAGS = new Set([...EMPLOYEE_DEPARTMENTS, "admin", "all"]);
+const UNIQUE_VIOLATION = "23505";
+
+class AuthError extends Error {
+  constructor(message, statusCode = 400) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
 
 function normalizeDepartmentInput(rawName) {
   const display = String(rawName || "").trim().replace(/\s+/g, " ");
@@ -53,15 +47,22 @@ function normalizeDepartmentInput(rawName) {
   return { name: slug, displayName: display };
 }
 
-class AuthError extends Error {
-  constructor(message, statusCode = 400) {
-    super(message);
-    this.statusCode = statusCode;
-  }
-}
-
 function normalizeEmail(rawEmail) {
   return String(rawEmail || "").trim().toLowerCase();
+}
+
+function parseEmail(rawEmail) {
+  const email = normalizeEmail(rawEmail);
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+    throw new AuthError("Please enter a valid email address.", 400);
+  }
+  return email;
+}
+
+function assertPasswordLength(password, label) {
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    throw new AuthError(`${label} must be between 8 and 128 characters.`, 400);
+  }
 }
 
 function normalizeUserName(rawName, fallbackEmail = "") {
@@ -115,44 +116,40 @@ class AuthService {
     };
   }
 
-  async signupEmployee(rawEmail, password, department, rawName = undefined) {
-    const email = normalizeEmail(rawEmail);
-    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
-      throw new AuthError("Please enter a valid email address.", 400);
+  async _parseDepartment(rawDepartment, errorMessage) {
+    const department = String(rawDepartment || "").trim().toLowerCase();
+    const exists = await this.database.hasDepartment(department, { allowDocumentOnly: false });
+    if (!exists) {
+      throw new AuthError(errorMessage, 400);
     }
-    const name = normalizeUserName(rawName, email);
-    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
-      throw new AuthError("Password must be between 8 and 128 characters.", 400);
-    }
+    return department;
+  }
 
-    const cleanDept = String(department || "").trim().toLowerCase();
-    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
-    if (!validDept) {
-      throw new AuthError("Please select a valid department.", 400);
+  async _insertUser({ email, password, role, department, name }) {
+    const duplicateMessage = "An account with that email already exists.";
+    if (await this.database.findUserByEmail(email)) {
+      throw new AuthError(duplicateMessage, 409);
     }
-
-    const existing = await this.database.findUserByEmail(email);
-    if (existing) {
-      throw new AuthError("An account with that email already exists.", 409);
-    }
-
-    let user;
     try {
-      // Public signup always assigns the 'user' (employee) role — never admin
-      user = await this.database.createUser(
-        email,
-        hashPassword(password),
-        "user",
-        cleanDept,
-        name
-      );
+      return await this.database.createUser(email, hashPassword(password), role, department, name);
     } catch (err) {
-      if (err && err.code === "23505") {
-        throw new AuthError("An account with that email already exists.", 409);
+      // Two signups with the same email can both pass the check above
+      if (err && err.code === UNIQUE_VIOLATION) {
+        throw new AuthError(duplicateMessage, 409);
       }
       throw err;
     }
+  }
 
+  async signupEmployee(rawEmail, password, department, rawName = undefined) {
+    const email = parseEmail(rawEmail);
+    const name = normalizeUserName(rawName, email);
+    assertPasswordLength(password, "Password");
+
+    const cleanDept = await this._parseDepartment(department, "Please select a valid department.");
+
+    // Public signup can only ever create employees, never admins
+    const user = await this._insertUser({ email, password, role: "user", department: cleanDept, name });
     return this._issueSession(user);
   }
 
@@ -222,38 +219,19 @@ class AuthService {
   }
 
   async createUserByAdmin({ name: rawName, email: rawEmail, password, role = "user", department }) {
-    const email = normalizeEmail(rawEmail);
-    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
-      throw new AuthError("Please enter a valid email address.", 400);
-    }
+    const email = parseEmail(rawEmail);
     const name = normalizeUserName(rawName, email);
-    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
-      throw new AuthError("Password must be between 8 and 128 characters.", 400);
-    }
+    assertPasswordLength(password, "Password");
     const cleanRole = String(role || "user").trim().toLowerCase();
     if (cleanRole !== "user" && cleanRole !== "admin") {
       throw new AuthError("Role must be 'user' or 'admin'.", 400);
     }
 
-    const cleanDept = String(department || "operations").trim().toLowerCase();
-    const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
-    if (!validDept) {
-      throw new AuthError("Please select a valid department.", 400);
-    }
-
-    const existing = await this.database.findUserByEmail(email);
-    if (existing) {
-      throw new AuthError("An account with that email already exists.", 409);
-    }
-
-    try {
-      return await this.database.createUser(email, hashPassword(password), cleanRole, cleanDept, name);
-    } catch (err) {
-      if (err && err.code === "23505") {
-        throw new AuthError("An account with that email already exists.", 409);
-      }
-      throw err;
-    }
+    const cleanDept = await this._parseDepartment(
+      department || "operations",
+      "Please select a valid department."
+    );
+    return this._insertUser({ email, password, role: cleanRole, department: cleanDept, name });
   }
 
   async updateUserByAdmin(userId, { name: rawName, email: rawEmail, password, department }, actorUserId) {
@@ -274,10 +252,7 @@ class AuthService {
     }
 
     if (rawEmail !== undefined) {
-      const email = normalizeEmail(rawEmail);
-      if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
-        throw new AuthError("Please enter a valid email address.", 400);
-      }
+      const email = parseEmail(rawEmail);
       if (email !== target.email.toLowerCase()) {
         const existing = await this.database.findUserByEmail(email);
         if (existing && existing.id !== userId) {
@@ -288,27 +263,20 @@ class AuthService {
     }
 
     if (password !== undefined && String(password).length > 0) {
-      if (typeof password !== "string" || password.length < 8 || password.length > 128) {
-        throw new AuthError("New password must be between 8 and 128 characters.", 400);
-      }
+      assertPasswordLength(password, "New password");
       patch.passwordHash = hashPassword(password);
       passwordChanged = true;
     }
 
     if (department !== undefined) {
-      const cleanDept = String(department || "").trim().toLowerCase();
-      const validDept = await this.database.hasDepartment(cleanDept, { allowDocumentOnly: false });
-      if (!validDept) {
-        throw new AuthError("Invalid department.", 400);
-      }
-      patch.department = cleanDept;
+      patch.department = await this._parseDepartment(department, "Invalid department.");
     }
 
     let updated;
     try {
       updated = await this.database.updateUserByAdmin(userId, patch);
     } catch (err) {
-      if (err && err.code === "23505") {
+      if (err && err.code === UNIQUE_VIOLATION) {
         throw new AuthError("Another account already uses that email.", 409);
       }
       throw err;
@@ -332,9 +300,6 @@ class AuthService {
 module.exports = {
   AuthService,
   AuthError,
-  EMPLOYEE_DEPARTMENTS,
-  DOCUMENT_DEPARTMENTS,
-  VALID_ACL_TAGS,
   DEPT_SLUG_RE,
   RESERVED_DEPARTMENTS,
   normalizeDepartmentInput,

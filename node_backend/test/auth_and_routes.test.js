@@ -73,12 +73,6 @@ function createFakePostgresDb(seedUsers = []) {
         created_at: u.created_at,
       }));
     },
-    async updateUserDepartment(userId, department) {
-      const u = users.get(userId);
-      if (!u) return null;
-      u.department = department;
-      return { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
-    },
     async updateUserByAdmin(userId, { name, email, passwordHash, department }) {
       const u = users.get(userId);
       if (!u) return null;
@@ -411,6 +405,19 @@ describe("PostgreSQL configuration & Render SSL", () => {
     assert.equal(await db.getUserRoleById(42), "admin");
     assert.equal(executed[0].sql.includes("$1"), true);
     assert.deepEqual(executed[0].params, [42]);
+  });
+
+  it("does not limit documents to the built-in departments on startup", async () => {
+    const executed = [];
+    const db = new AppDatabase({
+      async query(sql) {
+        executed.push(sql);
+        return { rows: [] };
+      },
+    });
+    await db.initialize();
+    // Re-adding a fixed list fails once a document belongs to a custom department
+    assert.equal(executed.some((sql) => /CHECK \(department IN/.test(sql)), false);
   });
 
   it("enables strict certificate validation when DB_SSL_CA is provided", () => {
@@ -895,6 +902,38 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       })).status,
       200
     );
+  });
+
+  it("shortens long archived answers before sending them as history", async () => {
+    const login = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const headers = {
+      "Content-Type": "application/json",
+      Cookie: extractCookiePair(login.headers["set-cookie"]),
+    };
+    const first = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers,
+      body: { question: "Q1" },
+    });
+    database._chatHistory[1].content = "x".repeat(5000);
+
+    const followUp = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers,
+      body: { question: "Q2", conversation_id: first.body.conversation_id },
+    });
+    assert.equal(followUp.status, 200);
+    const { history } = ragCalls[ragCalls.length - 1];
+    assert.equal(history[1].content.length, 4000);
+    // The archive itself keeps the full answer
+    assert.equal(database._chatHistory[1].content.length, 5000);
   });
 
   it("manages V4 session memory: unique UUID, parent_id linking, 10-msg cap, 2h expiry archive, and cross-user isolation", async () => {

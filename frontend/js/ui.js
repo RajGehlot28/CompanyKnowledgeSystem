@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * Shared CSP-safe DOM helpers used by Employee Chat and Admin Console.
- * Zero innerHTML — every user/LLM string is rendered strictly via textContent.
+ * DOM helpers shared by the employee chat and the admin console.
+ * Always use textContent here, never innerHTML: the text comes from users and the LLM.
  */
 window.Ui = {
   setHidden(el, hidden) {

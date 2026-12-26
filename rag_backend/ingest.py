@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 import sys
 
-from app.config import ALLOWED_EXTENSIONS, Settings, load_settings
+from app.config import ALLOWED_EXTENSIONS, EMPLOYEE_DEPARTMENTS, Settings, load_settings
 from app.embedding_service import EmbeddingProvider, create_embedding_provider
 from app.exceptions import AppError, DuplicateDocumentError
 from app.ingestion_service import IngestionService
@@ -31,15 +31,6 @@ from app.qdrant_store import QdrantStore
 logger = get_logger("ingest")
 
 DEFAULT_DOCS_DIR = Path(__file__).resolve().parent / "company_docs"
-_KNOWN_DEPARTMENTS = {
-    "hr",
-    "sales",
-    "legal",
-    "finance",
-    "engineering",
-    "marketing",
-    "operations",
-}
 
 
 @dataclass
@@ -86,7 +77,7 @@ def _infer_metadata(
 
     if len(parts) >= 2 and parts[0] == "all":
         for folder in parts[1:-1]:
-            if folder in _KNOWN_DEPARTMENTS:
+            if folder in EMPLOYEE_DEPARTMENTS:
                 return "all", folder, ["admin", folder]
             if "legal" in folder:
                 return "all", "legal", ["admin", "legal"]

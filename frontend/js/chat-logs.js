@@ -226,7 +226,7 @@ async function loadDirectory({ force = false } = {}) {
   setHidden(dirList, true);
 
   try {
-    // Cache the full directory once, then filter by department/search instantaneously on the client
+    // Load everyone once; department and search filters run on the client
     const data = await window.Api.listChatEmployees({ force, silent: true });
     allEmployees = Array.isArray(data.employees) ? data.employees : [];
     applyLocalDirectoryFilters();
