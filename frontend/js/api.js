@@ -291,6 +291,26 @@ window.Api = {
     return data;
   },
 
+  getDemoInfo() {
+    return apiRequest("/api/demo", { method: "GET" }, "", "silent");
+  },
+
+  async startDemo(account) {
+    cacheClear();
+    const data = await apiRequest(
+      "/api/auth/demo",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account }),
+      },
+      "Opening the demo...",
+      "overlay"
+    );
+    cacheSet("current_user", data, CACHE_TTL_MS.current_user);
+    return data;
+  },
+
   async signup(email, password, department, name = "") {
     cacheClear();
     const payload = { email, password, department };

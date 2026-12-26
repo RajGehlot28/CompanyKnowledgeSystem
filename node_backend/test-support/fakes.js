@@ -13,6 +13,7 @@ function createFakePostgresDb(seedUsers = []) {
   const securityEvents = [];
   const alerts = new Map();
   const auditEntries = [];
+  let totalQuestions = 0;
   let nextChatId = 1;
   const departments = new Map([
     ["hr", { name: "hr", display_name: "HR", is_document_only: false, created_at: new Date().toISOString() }],
@@ -64,14 +65,27 @@ function createFakePostgresDb(seedUsers = []) {
       usage.set(userId, { ...used, questions: used.questions + 1 });
       return true;
     },
+    async claimTotalQuestion(maxQuestions) {
+      if (totalQuestions >= maxQuestions) return null;
+      totalQuestions += 1;
+      return totalQuestions;
+    },
+    async deleteUserChats(userIds, olderThanHours) {
+      const cutoff = Date.now() - olderThanHours * 60 * 60 * 1000;
+      for (const row of [...chatHistory]) {
+        if (userIds.includes(row.user_id) && Date.parse(row.created_at) < cutoff) {
+          chatHistory.splice(chatHistory.indexOf(row), 1);
+        }
+      }
+    },
     async addDailyTokens(userId, tokens) {
       const used = usage.get(userId) || { questions: 0, tokens: 0 };
       usage.set(userId, { ...used, tokens: used.tokens + tokens });
     },
-    async recordSecurityEvent({ type, userId, userEmail, rules = [], excerpt = "" }) {
+    async recordSecurityEvent({ type, userId, userEmail, rules = [], excerpt = "", createdAt }) {
       securityEvents.push({
         id: String(securityEvents.length + 1),
-        created_at: new Date().toISOString(),
+        created_at: createdAt || new Date().toISOString(),
         event_type: type,
         user_id: userId,
         user_email: userEmail,
@@ -118,10 +132,10 @@ function createFakePostgresDb(seedUsers = []) {
         user_count: new Set(events.map((e) => e.user_email)).size,
       };
     },
-    async recordAudit({ action, actorId, actorEmail, target, details, ip }) {
+    async recordAudit({ action, actorId, actorEmail, target, details, ip, createdAt }) {
       auditEntries.push({
         id: String(auditEntries.length + 1),
-        created_at: new Date().toISOString(),
+        created_at: createdAt || new Date().toISOString(),
         action,
         actor_id: actorId,
         actor_email: actorEmail,
