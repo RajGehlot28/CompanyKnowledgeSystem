@@ -2,7 +2,7 @@
   "name": "enterprise-knowledge-node-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "Authentication, RBAC lookup, frontend host, and RAG gateway for Enterprise Knowledge Intelligence Platform (V1)",
+  "description": "Sign-in, access rules, website and gateway for the Enterprise Knowledge Platform",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

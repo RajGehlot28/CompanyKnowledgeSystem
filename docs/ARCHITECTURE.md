@@ -1,6 +1,6 @@
-# Architecture & Version Plan
+# Architecture and Version Notes
 
-## 1. Current System Overview (V1–V3 Implemented)
+## 1. System Overview (V1–V3)
 
 Enterprise Knowledge Intelligence Platform is a modular, ACL-enforced Retrieval-Augmented Generation (RAG) system across three layers:
 
@@ -24,7 +24,7 @@ Enterprise Knowledge Intelligence Platform is a modular, ACL-enforced Retrieval-
 
 ### Verified V2 → V3 Benchmark Summary (`N = 80`)
 
-Source: [after_v3_final_report.md](file:///c:/vs%20code%20python/projects/company%20knowledge%20system/rag_backend/eval/results/after_v3_final_report.md) (`gemini-3.5-flash-lite`, `42` single, `18` compound, `12` blocked, `8` unanswerable).
+Source: [after_v3_final_report.md](../rag_backend/eval/results/after_v3_final_report.md) (`gemini-3.5-flash-lite`, `42` single, `18` compound, `12` blocked, `8` unanswerable).
 
 | Metric | V2 Baseline | V3 Final | Change |
 | --- | ---: | ---: | ---: |
@@ -61,13 +61,13 @@ Every chunk stored in Qdrant carries the following payload metadata:
 
 ---
 
-## 3. V4 Plan — Short-Term Session Memory, Permanent Chat Archive & Merged Query Planner
+## 3. V4: Short-Term Session Memory, Permanent Chat Archive & Merged Query Planner
 
 > **Status:** Implemented on `feature/v4-session-memory` (`40` Python tests passing, `12` Node tests passing).
 
 ### Goals
 1. Let employees and admins ask natural follow-up questions within an active chat session (e.g., *"What about international?"*, *"Does that apply during probation?"*) while keeping `rag_backend` **100% stateless**.
-2. Permanently archive every Q&A turn in PostgreSQL (`chat_history`) without ever deleting old rows on reset, reload, or timeout.
+2. Permanently archive every Q&A turn in PostgreSQL (`chat_history`) without deleting old rows on reset, reload, or timeout. Since V6, chats are deleted after 90 days.
 3. Merge follow-up query rewriting and compound query splitting into **one single `plan_query(question, history)` LLM call** to save latency and tokens, while skipping the planner completely on standalone Turn-1 single queries.
 4. Keep fresh authoritative ACL `MatchAny` pre-filtering on **every single turn** (never rely on previous turns' retrieved context to bypass permissions).
 
@@ -161,7 +161,7 @@ sequenceDiagram
     Node-->>UI: { ...ragResponse, conversation_id, history_reset }
 ```
 
-### 3.5 Planned File-by-File Changes (For Implementation Phase)
+### 3.5 Changes by File
 
 1. **Node Database (`node_backend/src/db/database.js`):**
    - Add idempotent `chat_history` table + `idx_chat_history_lookup` index to `SCHEMA_SQL`.
@@ -183,7 +183,7 @@ sequenceDiagram
    - Render scrollable turn-by-turn message thread (Employee view continues hiding citations/filenames; Admin view shows source citations beneath each assistant reply).
    - Show a subtle info notice when `history_reset: true` occurs after 2-hour idle expiry.
    - Update subtitle copy from *"Each question is independent"* to reflect active session memory with auto-reset.
-5. **Planned Verification Suite:**
+5. **Tests:**
    - Python: `rag_backend/tests/test_v4_memory.py` covering planner skip on Turn-1 single, 1-call merge for follow-up + compound, fresh ACL pre-filtering, graceful fallback, and stateless eval default.
    - Node: Extend `node_backend/test/auth_and_routes.test.js` covering UUID uniqueness, `parent_id` Q→A linking, `LIMIT 10` cap, 2-hour expiry rotation without deleting DB rows, `POST /api/chat/new`, and cross-user isolation.
    - Frontend: `node --check` on modified JS files, DOM ID audit, CSP check (`innerHTML` forbidden).
@@ -196,19 +196,19 @@ sequenceDiagram
 
 ---
 
-## 4. Future Roadmap (V5–V6)
+## 4. V5 and V6
 
-### V5 — Observability (OpenTelemetry + Langfuse) & Async Evals *(Implemented & Verified on `feature/v5-langfuse-observability`)*
+### V5 — Observability (OpenTelemetry + Langfuse) & Async Evals
 - **OpenTelemetry (OTLP) → Langfuse (MIT open-source / free cloud tier, no Docker required):** Instrument custom RAG spans via vendor-neutral OpenTelemetry GenAI semantic conventions exporting to Langfuse (`/api/public/otel`). Trace every query end-to-end: planner sub-questions, hybrid BM25+vector retrieval scores, reranker outputs, prompt/completion tokens, `p50`/`p95` latency, ACL role filter, abstention decisions, and `CAPTURE_RAG_CONTEXT` dev-only context metadata (`retrieved_context` & `llm_context`).
 - **Async LLM-as-a-judge faithfulness & quality evals (Verified):** Configured live evaluation rule (`RAG answer relevance (live)` on `rag.ask`, `environment=development`, `100%` sampling) running 3 categorical evaluators (`answer_relevance`, `groundedness`, `context_sufficiency`), with all verdict labels verified against the test matrix in [LANGFUSE_EVAL_VERIFICATION.md](LANGFUSE_EVAL_VERIFICATION.md).
 - **Optional inline claim verification (disabled by default):** Deferred / kept disabled to avoid synchronous extra latency and token cost when live async Langfuse judges are active.
 
 ### V6 — AI Security, Guardrails, Auth Hardening & Production Readiness
 
-**Already Live Baseline (V1–V4):**
+**Already in place from V1–V4:**
 - Qdrant `MatchAny` ACL pre-filtering, uniform neutral refusal (zero existence-oracle leaks), strict context-only `SYSTEM_PROMPT`, `temperature=0.0`, `2000`-char / `10`-message caps, `scrypt` + SHA-256 session cookies, `X-Internal-API-Key`, `helmet` CSP `'self'`, zero `innerHTML`, and IP-based `express-rate-limit` (`30` logins/`15m`, `15` signups/`15m`, `120` API req/`m`).
 
-**Planned Additions for Industry-Ready V6 (mapped to OWASP LLM Top 10 & Auth Hardening):**
+**Added in V6 (mapped to the OWASP LLM Top 10):**
 1. **Per-email/account failed-login lockout (Auth Brute-Force Defense):** *(Done)*
    - Add `failed_login_attempts` and `locked_until` columns on `users`.
    - After `5` consecutive failed logins for an email, temporarily lock that account for `15 min` (reset counter on successful login; return a generic error message to prevent account enumeration).
@@ -230,6 +230,6 @@ sequenceDiagram
    - Automated `chat_history` retention/purge policy (configurable `90–365` days) and immutable security audit logs (logins, lockouts, ACL changes, department deletes, blocked injections) ready for SIEM shipping.
      - *(Done)* Chats and security events are deleted after 90 days (`CHAT_RETENTION_DAYS`, `SECURITY_EVENT_RETENTION_DAYS`), at startup and then daily.
      - *(Done)* `audit_log` records sign-ins, lockouts, user/department/document changes and admin chat views. A trigger blocks updates and deletes. Admins read it at `/audit.html`. Blocked injections are on the Security Events page.
-     - Remaining: ship the audit log to a separate system, since a database owner can still remove the trigger.
+     - Possible next step: ship the audit log to a separate system, since a database owner can still remove the trigger.
    - Strict `Origin` check and enforced `COOKIE_SECURE` in production *(Done)*.
-   - Remaining: going live on one AWS server with `docker-compose.aws.yml`, see [DEPLOYMENT.md](DEPLOYMENT.md).
+   - *(Done)* The public demo runs on one AWS server with `docker-compose.aws.yml`, see [DEPLOYMENT.md](DEPLOYMENT.md).
