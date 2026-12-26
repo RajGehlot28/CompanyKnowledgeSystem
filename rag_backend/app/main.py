@@ -96,6 +96,8 @@ def create_app(
             provider_name=active_settings.llm_provider,
             capture_rag_context=active_settings.capture_rag_context,
             max_context_chars=active_settings.max_context_chars,
+            injection_guard=active_settings.injection_guard,
+            private_values=active_settings.private_values,
         )
 
     ingestion_service = IngestionService(

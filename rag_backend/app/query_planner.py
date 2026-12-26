@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from app.guardrails import screen_question
 from app.llm_service import LLMProvider, generate_with_usage
 from app.logger import get_logger
 from app.observability import ObservabilityManager, set_span_attributes
@@ -98,16 +99,19 @@ def _normalize_history(history: Sequence[Any] | None) -> list[tuple[str, str]]:
     return normalized
 
 
-def _drop_small_talk(history: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Remove greetings and "who are you" turns together with the canned reply.
+def _drop_unusable_turns(history: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Remove small talk and blocked questions together with their canned replies.
 
-    The canned reply names the company, and the planner copies that into the query.
+    The small-talk reply names the company, and the planner copies that into the
+    query. Blocked questions stay in the chat archive and must not reach the LLM later.
     """
     kept: list[tuple[str, str]] = []
     skip_reply = False
     for role, content in history:
         if role == "user":
-            skip_reply = small_talk_kind(content) is not None
+            skip_reply = (
+                small_talk_kind(content) is not None or screen_question(content).action == "block"
+            )
         if not skip_reply:
             kept.append((role, content))
     return kept
@@ -169,7 +173,7 @@ async def plan_query(
     """Turn a question into search queries, using at most one LLM call."""
     obs = observability or ObservabilityManager.disabled()
     cleaned = normalize_question(question)
-    clean_history = _drop_small_talk(_normalize_history(history))
+    clean_history = _drop_unusable_turns(_normalize_history(history))
 
     # Nothing to rewrite or split, so don't spend an LLM call
     if not clean_history and (not enabled or not is_likely_compound_query(cleaned)):
