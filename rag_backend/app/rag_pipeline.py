@@ -27,7 +27,7 @@ from app.qdrant_store import SearchHit
 from app.query_planner import plan_query
 from app.query_text import small_talk_kind
 from app.retriever import VectorRetriever
-from app.schemas import AskResponse, Citation, UserRole
+from app.schemas import AskResponse, Citation, GuardrailEvent, UserRole
 
 logger = get_logger(__name__)
 
@@ -348,7 +348,7 @@ class RAGPipeline:
 
             screening = self._screen(span, question)
             if screening.action == "block":
-                return self._refuse(span, started, role)
+                return self._refuse(span, started, role, screening)
 
             plan = await plan_query(
                 question=question,
@@ -362,11 +362,17 @@ class RAGPipeline:
             )
             hits, candidates, dropped = await self._retrieve(plan.sub_questions, role, match_roles)
 
+            events: list[GuardrailEvent] = []
+            if screening.action == "flag":
+                events.append(GuardrailEvent(type="question_flagged", rules=list(screening.rules)))
+
             if hits:
-                answer, usage, answer_calls = await self._synthesize(
+                answer, usage, answer_calls, leaks = await self._synthesize(
                     question, plan.sub_questions, hits
                 )
                 llm_calls = plan.llm_calls + answer_calls
+                if leaks:
+                    events.append(GuardrailEvent(type="answer_withheld", rules=list(leaks)))
             else:
                 answer, usage = INSUFFICIENT_CONTEXT_MESSAGE, LLMResult(content="")
                 llm_calls = plan.llm_calls
@@ -381,6 +387,7 @@ class RAGPipeline:
                     insufficient_context=insufficient,
                     role=role,
                     total_tokens=plan.total_tokens + usage.total_tokens,
+                    guardrail_events=events,
                 ),
                 retrieved_sources=_ordered_unique_sources(hits),
                 prompt_tokens=plan.prompt_tokens + usage.prompt_tokens,
@@ -478,10 +485,22 @@ class RAGPipeline:
             )
         return screening
 
-    def _refuse(self, span: Any, started: float, role: UserRole) -> AskWithMetricsResult:
+    def _refuse(
+        self,
+        span: Any,
+        started: float,
+        role: UserRole,
+        screening: Screening,
+    ) -> AskWithMetricsResult:
         """Turn down a blocked question without retrieval or an LLM call."""
         result = AskWithMetricsResult(
-            response=AskResponse(answer=BLOCKED_REPLY, role=role),
+            response=AskResponse(
+                answer=BLOCKED_REPLY,
+                role=role,
+                guardrail_events=[
+                    GuardrailEvent(type="question_blocked", rules=list(screening.rules))
+                ],
+            ),
             retrieved_sources=[],
             prompt_tokens=0,
             completion_tokens=0,
@@ -522,8 +541,8 @@ class RAGPipeline:
         question: str,
         sub_questions: list[str],
         hits: list[SearchHit],
-    ) -> tuple[str, LLMResult, int]:
-        """Generate the final answer. Returns it with the usage and number of LLM calls."""
+    ) -> tuple[str, LLMResult, int, tuple[str, ...]]:
+        """Generate the final answer. Returns it with the usage, LLM calls and any leaks found."""
         with self.observability.start_span(
             "rag.llm_synthesize",
             {
@@ -566,7 +585,7 @@ class RAGPipeline:
                     "rag.unsupported_labels": [f"{label}: {fig}" for label, fig in unsupported],
                 },
             )
-            return answer, usage, calls
+            return answer, usage, calls, leaks
 
     async def _correct_labels(
         self,

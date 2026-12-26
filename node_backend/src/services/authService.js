@@ -1,6 +1,8 @@
 "use strict";
 
 const logger = require("../logger");
+const { AUDIT_ACTIONS } = require("./auditLog");
+const { EVENT_TYPES } = require("./securityEvents");
 const {
   DUMMY_HASH,
   hashPassword,
@@ -101,8 +103,10 @@ function formatUser(user) {
 }
 
 class AuthService {
-  constructor(database, { sessionTtlMs, loginMaxAttempts, loginLockMs }) {
+  constructor(database, { sessionTtlMs, loginMaxAttempts, loginLockMs }, securityEvents, auditLog) {
     this.database = database;
+    this.securityEvents = securityEvents;
+    this.auditLog = auditLog;
     this.sessionTtlMs = sessionTtlMs;
     this.loginMaxAttempts = loginMaxAttempts;
     this.loginLockMs = loginLockMs;
@@ -176,6 +180,9 @@ class AuthService {
     if (!user || !valid) {
       if (user && user.failed_login_attempts >= this.loginMaxAttempts) {
         logger.warn(`Locked user ${user.id} after ${user.failed_login_attempts} failed logins.`);
+        this.securityEvents.record({ type: EVENT_TYPES.LOGIN_LOCKED, user });
+        // Not awaited: a slower reply would show that this account exists
+        this.auditLog.record({ action: AUDIT_ACTIONS.ACCOUNT_LOCKED, target: user.email });
       }
       return null;
     }
@@ -300,6 +307,8 @@ class AuthService {
 
     return {
       user: updated,
+      previous: target,
+      passwordChanged,
       reauthRequired: Boolean(passwordChanged && userId === actorUserId),
     };
   }
@@ -315,5 +324,7 @@ module.exports = {
   DEPT_SLUG_RE,
   RESERVED_DEPARTMENTS,
   normalizeDepartmentInput,
+  normalizeEmail,
   computeEffectiveAllowedRoles,
+  EMAIL_RE,
 };

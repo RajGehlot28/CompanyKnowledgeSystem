@@ -21,7 +21,14 @@ function summarizeCitations(citations) {
   }));
 }
 
-function createQueryRouter({ authService, database, ragClient, config, requireAuth }) {
+function createQueryRouter({
+  authService,
+  database,
+  ragClient,
+  config,
+  securityEvents,
+  requireAuth,
+}) {
   const router = express.Router();
   const historyWindow = (config && config.chatHistoryWindow) || 10;
   const idleHours = (config && config.chatIdleHours) || 2;
@@ -106,13 +113,21 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
         });
       }
 
-      const { total_tokens: totalTokens, ...result } = await ragClient.askQuestion(
+      const {
+        total_tokens: totalTokens,
+        guardrail_events: guardrailEvents = [],
+        ...result
+      } = await ragClient.askQuestion(
         question,
         context.role,
         context.allowed_roles,
         history,
         { conversationId, userId: String(req.user.id) }
       );
+
+      for (const event of guardrailEvents) {
+        securityEvents.record({ ...event, user: context, excerpt: question });
+      }
 
       if (totalTokens > 0) {
         try {
