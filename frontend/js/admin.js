@@ -869,7 +869,7 @@ addDeptForm.addEventListener("submit", async (event) => {
   }
 });
 
-// Ask AI (Admin — session memory with source citations)
+// Ask AI, with chat memory and source citations
 questionInput.addEventListener("input", () => {
   charCount.textContent = `${questionInput.value.length} / 2000`;
 });
