@@ -339,6 +339,7 @@ class RAGPipeline:
                     citations=[] if insufficient else build_citations(hits),
                     insufficient_context=insufficient,
                     role=role,
+                    total_tokens=plan.total_tokens + usage.total_tokens,
                 ),
                 retrieved_sources=_ordered_unique_sources(hits),
                 prompt_tokens=plan.prompt_tokens + usage.prompt_tokens,
