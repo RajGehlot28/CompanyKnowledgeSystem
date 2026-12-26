@@ -6,6 +6,7 @@ import uuid
 from app.config import Settings
 from app.embedding_service import EmbeddingProvider
 from app.exceptions import AppError, DuplicateDocumentError
+from app.guardrails import scan_document
 from app.logger import get_logger
 from app.qdrant_store import DocumentMetadata, QdrantStore
 from app.schemas import DocumentInfo, UploadResponse, UploadResultItem
@@ -76,6 +77,10 @@ class IngestionService:
         # Uploads are untrusted, so extraction works in memory and never writes to disk
         sections = extract_text(data, extension)
 
+        warnings = scan_document("\n".join(section.text for section in sections))
+        if warnings:
+            logger.warning("Possible prompt injection in '%s': %s", safe_name, ", ".join(warnings))
+
         chunks = chunk_sections(
             sections=sections,
             chunk_size=self.settings.chunk_size,
@@ -101,7 +106,7 @@ class IngestionService:
             chunk_count=len(chunks),
         )
         await self.vector_store.upsert_document(metadata, chunks, embeddings)
-        return metadata_to_schema(metadata)
+        return metadata_to_schema(metadata).model_copy(update={"warnings": list(warnings)})
 
     async def ingest_files(
         self,
@@ -132,7 +137,12 @@ class IngestionService:
                         filename=doc_info.filename,
                         status="uploaded",
                         document=doc_info,
-                        message="Document uploaded and indexed successfully.",
+                        message=(
+                            "Uploaded, but it contains text that looks like instructions to the "
+                            "AI. Please review the document."
+                            if doc_info.warnings
+                            else "Document uploaded and indexed successfully."
+                        ),
                     )
                 )
             except DuplicateDocumentError as exc:
