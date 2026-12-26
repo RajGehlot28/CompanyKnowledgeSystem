@@ -3,6 +3,7 @@
 const { loadConfig } = require("./config");
 const { createDatabase } = require("./db/database");
 const { RagClient } = require("./services/ragClient");
+const { RetentionJob } = require("./services/retention");
 const { createApp } = require("./app");
 const logger = require("./logger");
 
@@ -21,10 +22,15 @@ async function main() {
     logger.info(`Forwarding RAG requests to ${config.ragServiceUrl}`);
   });
 
+  const retention = new RetentionJob({ database, auditLog: app.locals.auditLog, config });
+  retention.start();
+
   const shutdown = () => {
     logger.info("Shutting down Node backend...");
     server.close(async () => {
       try {
+        await retention.stop();
+        await app.locals.securityEvents.flush();
         await database.close();
       } finally {
         process.exit(0);

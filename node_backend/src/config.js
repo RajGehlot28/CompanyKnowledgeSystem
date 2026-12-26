@@ -98,6 +98,31 @@ function loadConfig(overrides = {}) {
   const askTokensPerDay = limit("askTokensPerDay", "ASK_TOKENS_PER_DAY", 300000);
   const uploadsPerHour = limit("uploadsPerHour", "UPLOADS_PER_HOUR", 10);
 
+  const alertBlockedCount = limit("alertBlockedCount", "ALERT_BLOCKED_COUNT", 5);
+  const alertWindowMinutes = limit("alertWindowMinutes", "ALERT_WINDOW_MINUTES", 10);
+  const alertCooldownMinutes = limit("alertCooldownMinutes", "ALERT_COOLDOWN_MINUTES", 60);
+
+  const chatRetentionDays = limit("chatRetentionDays", "CHAT_RETENTION_DAYS", 90);
+  const securityEventRetentionDays = limit(
+    "securityEventRetentionDays",
+    "SECURITY_EVENT_RETENTION_DAYS",
+    90
+  );
+
+  // Security alerts are emailed only when SMTP_HOST is set
+  const smtpHost = (overrides.smtpHost ?? process.env.SMTP_HOST ?? "").trim();
+  const smtpPort = overrides.smtpPort ?? parsePositiveInt(process.env.SMTP_PORT, 587, "SMTP_PORT");
+  const smtpUser = (overrides.smtpUser ?? process.env.SMTP_USER ?? "").trim();
+  const smtpPassword = overrides.smtpPassword ?? process.env.SMTP_PASSWORD ?? "";
+  const alertEmailFrom = (process.env.ALERT_EMAIL_FROM || smtpUser).trim();
+  const alertEmailTo = String(overrides.alertEmailTo ?? process.env.ALERT_EMAIL_TO ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (smtpHost && !alertEmailFrom) {
+    throw new Error("Set ALERT_EMAIL_FROM or SMTP_USER so alert emails have a sender.");
+  }
+
   const maxFileSizeMb = parsePositiveInt(process.env.MAX_FILE_SIZE_MB, 10, "MAX_FILE_SIZE_MB");
   const maxFilesPerUpload = parsePositiveInt(
     process.env.MAX_FILES_PER_UPLOAD,
@@ -158,6 +183,17 @@ function loadConfig(overrides = {}) {
     askPerDay,
     askTokensPerDay,
     uploadsPerHour,
+    alertBlockedCount,
+    alertWindowMs: alertWindowMinutes * 60 * 1000,
+    alertCooldownMs: alertCooldownMinutes * 60 * 1000,
+    chatRetentionDays,
+    securityEventRetentionDays,
+    smtpHost,
+    smtpPort,
+    smtpUser,
+    smtpPassword,
+    alertEmailFrom,
+    alertEmailTo,
     maxFileSizeBytes: maxFileSizeMb * 1024 * 1024,
     maxFileSizeMb,
     maxFilesPerUpload,

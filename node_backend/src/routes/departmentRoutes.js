@@ -2,10 +2,19 @@
 
 const express = require("express");
 const { AuthError, DEPT_SLUG_RE, normalizeDepartmentInput } = require("../services/authService");
+const { AUDIT_ACTIONS, diffFields } = require("../services/auditLog");
 
 const PROTECTED_DEPARTMENTS = new Set(["operations", "executive"]);
 
-function createDepartmentRouter({ authService, config, database, ragClient, requireAuth, requireRole }) {
+function createDepartmentRouter({
+  authService,
+  auditLog,
+  config,
+  database,
+  ragClient,
+  requireAuth,
+  requireRole,
+}) {
   const router = express.Router();
 
   // Public callers only receive safe department labels for Employee Sign Up.
@@ -39,6 +48,12 @@ function createDepartmentRouter({ authService, config, database, ragClient, requ
       }
 
       const created = await database.createDepartment(name, displayName, false);
+      await auditLog.record({
+        action: AUDIT_ACTIONS.DEPARTMENT_CREATED,
+        actor: req.user,
+        target: displayName,
+        ip: req.ip,
+      });
       return res.status(201).json({ department: created });
     } catch (err) {
       if (err instanceof AuthError) {
@@ -100,6 +115,21 @@ function createDepartmentRouter({ authService, config, database, ragClient, requ
           await ragClient.updateDocumentMetadata(doc.document_id, meta, actorRole);
           await database.updateDocumentMetadata(doc.document_id, meta);
           updatedDocuments += 1;
+          await auditLog.record({
+            action: AUDIT_ACTIONS.DOCUMENT_UPDATED,
+            actor: req.user,
+            target: doc.filename,
+            details: {
+              document_id: doc.document_id,
+              changes: diffFields(
+                doc,
+                { department: nextDepartment, allowed_roles: nextRoles },
+                ["department", "allowed_roles"]
+              ),
+              reason: "department_deleted",
+            },
+            ip: req.ip,
+          });
         }
 
         if (users > 0) {
@@ -108,6 +138,13 @@ function createDepartmentRouter({ authService, config, database, ragClient, requ
       }
 
       await database.deleteDepartment(name);
+      await auditLog.record({
+        action: AUDIT_ACTIONS.DEPARTMENT_DELETED,
+        actor: req.user,
+        target: usage.display_name,
+        details: { reassigned_users: reassignedUsers, updated_documents: updatedDocuments },
+        ip: req.ip,
+      });
       return res.status(200).json({
         deleted: true,
         name,

@@ -83,6 +83,57 @@ CREATE TABLE IF NOT EXISTS usage_daily (
 );
 `;
 
+const MIGRATE_SECURITY_EVENTS_SQL = `
+CREATE TABLE IF NOT EXISTS security_events (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  event_type TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  -- Kept so the event still makes sense after the account is deleted
+  user_email TEXT NOT NULL DEFAULT '',
+  rules TEXT[] NOT NULL DEFAULT '{}',
+  excerpt TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_security_events_time ON security_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_security_events_user ON security_events (user_id, event_type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS security_alerts (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  last_sent_at TIMESTAMPTZ NOT NULL
+);
+`;
+
+const MIGRATE_AUDIT_LOG_SQL = `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  action TEXT NOT NULL,
+  -- No foreign key: deleting a user must not touch old entries
+  actor_id INTEGER,
+  actor_email TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  details JSONB NOT NULL DEFAULT '{}',
+  ip TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_time ON audit_log (created_at DESC);
+
+CREATE OR REPLACE FUNCTION audit_log_reject_change() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_log entries cannot be changed or deleted';
+END $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS audit_log_append_only ON audit_log;
+CREATE TRIGGER audit_log_append_only
+  BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_log_reject_change();
+`;
+
+// Without the parent_id index, every deleted chat row scans the whole table
+const MIGRATE_CHAT_RETENTION_SQL = `
+CREATE INDEX IF NOT EXISTS idx_chat_history_created_at ON chat_history (created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_history_parent_id ON chat_history (parent_id);
+`;
+
 // The column's own UNIQUE constraint treats Raj@x.com and raj@x.com as different
 const UNIQUE_EMAIL_INDEX_SQL = `
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_key ON users (LOWER(email));
@@ -251,6 +302,9 @@ class AppDatabase {
     await this.pool.query(MIGRATE_DYNAMIC_DEPARTMENTS_SQL);
     await this.pool.query(MIGRATE_USER_NAME_SQL);
     await this.pool.query(MIGRATE_LOGIN_LOCKOUT_AND_USAGE_SQL);
+    await this.pool.query(MIGRATE_SECURITY_EVENTS_SQL);
+    await this.pool.query(MIGRATE_AUDIT_LOG_SQL);
+    await this.pool.query(MIGRATE_CHAT_RETENTION_SQL);
     await this._ensureUniqueEmails();
   }
 
@@ -563,6 +617,17 @@ class AppDatabase {
     return rows.map(formatDocumentRow);
   }
 
+  async findDocument(documentId) {
+    const { rows } = await this.pool.query(
+      `SELECT document_id, filename, file_type, department,
+              allowed_roles, chunk_count, uploaded_by, created_at
+       FROM documents
+       WHERE document_id = $1`,
+      [documentId]
+    );
+    return rows[0] ? formatDocumentRow(rows[0]) : null;
+  }
+
   async updateDocumentMetadata(documentId, { department, allowedRoles }) {
     const { rows } = await this.pool.query(
       `UPDATE documents
@@ -704,6 +769,138 @@ class AppDatabase {
       messages: truncated ? rows.slice(0, safeLimit) : rows,
       truncated,
     };
+  }
+
+  async recordSecurityEvent({ type, userId, userEmail, rules = [], excerpt = "" }) {
+    await this.pool.query(
+      `INSERT INTO security_events (event_type, user_id, user_email, rules, excerpt)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [type, userId, userEmail, rules, excerpt]
+    );
+  }
+
+  async countRecentSecurityEvents(userId, type, windowMs) {
+    const { rows } = await this.pool.query(
+      `SELECT COUNT(*)::int AS count FROM security_events
+       WHERE user_id = $1 AND event_type = $2
+         AND created_at > NOW() - $3 * INTERVAL '1 millisecond'`,
+      [userId, type, windowMs]
+    );
+    return rows[0].count;
+  }
+
+  /** Reserve the right to send one alert about a user. False while in the cooldown. */
+  async claimSecurityAlert(userId, cooldownMs) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO security_alerts (user_id, last_sent_at) VALUES ($1, NOW())
+       ON CONFLICT (user_id) DO UPDATE SET last_sent_at = NOW()
+       WHERE security_alerts.last_sent_at <= NOW() - $2 * INTERVAL '1 millisecond'
+       RETURNING user_id`,
+      [userId, cooldownMs]
+    );
+    return rows.length > 0;
+  }
+
+  async releaseSecurityAlert(userId) {
+    await this.pool.query("DELETE FROM security_alerts WHERE user_id = $1", [userId]);
+  }
+
+  async listAdminEmails() {
+    const { rows } = await this.pool.query(
+      "SELECT email FROM users WHERE role = 'admin' ORDER BY id ASC"
+    );
+    return rows.map((row) => row.email);
+  }
+
+  /** Events for the dashboard: one page of rows plus counts per day over the same filters. */
+  async getSecurityReport({ days, type = null, search = null, beforeId = null, limit = 50 }) {
+    // Whole UTC days, so the first bar of the chart is not cut short
+    const where = `
+      created_at >= ((NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1)) AT TIME ZONE 'UTC'
+      AND ($2::text IS NULL OR event_type = $2)
+      AND ($3::text IS NULL OR POSITION(LOWER($3) IN LOWER(user_email)) > 0)`;
+    const filters = [days, type, search];
+
+    const events = await this.pool.query(
+      `SELECT id::text AS id, created_at, event_type, user_id, user_email, rules, excerpt
+       FROM security_events
+       WHERE ${where} AND ($4::bigint IS NULL OR id < $4)
+       ORDER BY security_events.id DESC
+       LIMIT $5`,
+      [...filters, beforeId, limit + 1]
+    );
+    const daily = await this.pool.query(
+      `SELECT TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, event_type,
+              COUNT(*)::int AS count
+       FROM security_events
+       WHERE ${where}
+       GROUP BY 1, 2
+       ORDER BY 1`,
+      filters
+    );
+    const people = await this.pool.query(
+      `SELECT COUNT(DISTINCT user_email)::int AS count FROM security_events WHERE ${where}`,
+      filters
+    );
+    return {
+      events: events.rows.slice(0, limit),
+      has_more: events.rows.length > limit,
+      daily: daily.rows,
+      user_count: people.rows[0].count,
+    };
+  }
+
+  async recordAudit({ action, actorId, actorEmail, target, details, ip }) {
+    await this.pool.query(
+      `INSERT INTO audit_log (action, actor_id, actor_email, target, details, ip)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+      [action, actorId, actorEmail, target, JSON.stringify(details), ip]
+    );
+  }
+
+  async listAuditLog({ days = null, action = null, search = null, beforeId = null, limit = 50 }) {
+    const { rows } = await this.pool.query(
+      `SELECT id::text AS id, created_at, action, actor_id, actor_email, target, details, ip
+       FROM audit_log
+       WHERE ($1::int IS NULL OR created_at >= NOW() - $1::int * INTERVAL '1 day')
+         AND ($2::text IS NULL OR action = $2)
+         AND (
+           $3::text IS NULL
+           OR POSITION(LOWER($3) IN LOWER(actor_email)) > 0
+           OR POSITION(LOWER($3) IN LOWER(target)) > 0
+         )
+         AND ($4::bigint IS NULL OR id < $4)
+       ORDER BY audit_log.id DESC
+       LIMIT $5`,
+      [days, action, search, beforeId, limit + 1]
+    );
+    return { entries: rows.slice(0, limit), has_more: rows.length > limit };
+  }
+
+  async deleteOldChatMessages(days, batchSize) {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM chat_history WHERE id IN (
+         SELECT id FROM chat_history
+         WHERE created_at < NOW() - $1::int * INTERVAL '1 day'
+         ORDER BY created_at
+         LIMIT $2
+       )`,
+      [days, batchSize]
+    );
+    return rowCount;
+  }
+
+  async deleteOldSecurityEvents(days, batchSize) {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM security_events WHERE id IN (
+         SELECT id FROM security_events
+         WHERE created_at < NOW() - $1::int * INTERVAL '1 day'
+         ORDER BY created_at
+         LIMIT $2
+       )`,
+      [days, batchSize]
+    );
+    return rowCount;
   }
 
   async close() {
