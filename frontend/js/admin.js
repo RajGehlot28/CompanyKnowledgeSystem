@@ -296,10 +296,11 @@ function renderUploadResults(results) {
 
   for (const item of results) {
     const div = document.createElement("div");
+    const needsReview = Boolean(item.document?.warnings?.length);
     const cls =
-      item.status === "uploaded"
+      item.status === "uploaded" && !needsReview
         ? "status-uploaded"
-        : item.status === "duplicate"
+        : item.status === "duplicate" || needsReview
           ? "status-duplicate"
           : "status-error";
     div.className = `status-item ${cls}`;

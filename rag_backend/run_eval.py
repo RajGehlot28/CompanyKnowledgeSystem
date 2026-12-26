@@ -174,6 +174,8 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
             provider_name=settings.llm_provider,
             capture_rag_context=settings.capture_rag_context,
             max_context_chars=settings.max_context_chars,
+            injection_guard=settings.injection_guard,
+            private_values=settings.private_values,
         )
 
         latest_summary = run_data["summary"]

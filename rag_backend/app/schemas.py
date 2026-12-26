@@ -49,6 +49,8 @@ class DocumentInfo(BaseModel):
     access_level: AccessLevel
     chunk_count: int
     content_hash: str = ""
+    # Signs of hidden instructions, reported once at upload
+    warnings: list[str] = Field(default_factory=list)
 
 
 class UpdateDocumentMetadataRequest(BaseModel):
