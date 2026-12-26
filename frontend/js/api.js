@@ -1,6 +1,6 @@
 "use strict";
 
-// Loader state: slim top progress bar for reads + debounced overlay strictly for blocking mutations
+// Reads show a thin progress bar; blocking changes also show an overlay
 let barInFlight = 0;
 let overlayInFlight = 0;
 let overlayTimer = null;

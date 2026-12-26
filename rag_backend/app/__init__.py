@@ -1,1 +1,1 @@
-"""Enterprise Knowledge Intelligence Platform - RAG Backend (V1)."""
+"""RAG backend for the Enterprise Knowledge Intelligence Platform."""

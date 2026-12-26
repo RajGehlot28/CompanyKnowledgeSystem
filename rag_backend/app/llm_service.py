@@ -97,6 +97,18 @@ class OpenAICompatibleLLM:
         return result.content
 
 
+async def generate_with_usage(
+    provider: LLMProvider,
+    system_prompt: str,
+    user_prompt: str,
+) -> LLMResult:
+    """Call any provider, reporting zero tokens if it doesn't expose usage."""
+    method = getattr(provider, "generate_with_usage", None)
+    if callable(method):
+        return await method(system_prompt, user_prompt)
+    return LLMResult(content=await provider.generate(system_prompt, user_prompt))
+
+
 def create_llm_provider(
     settings: Settings,
     model_override: str | None = None,

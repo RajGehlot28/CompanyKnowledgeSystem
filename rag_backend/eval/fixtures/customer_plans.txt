@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Customer Plan Playbook
+Document code: FIX-PLN-04 | Fictional sample data
+
+This playbook describes what each customer plan includes. Use it when preparing a quote.
+
+1. SERVICE LEVELS BY PLAN
+Plan          Monthly uptime    First response time    Support hours
+Starter       99.4%             26 hours               Business hours
+Pro           99.8%             5 hours                Business hours
+Enterprise    99.98%            2 hours                24/7/365
+
+2. DISCOUNTS
+Account executives may offer up to 8% discount. Discounts above 8% need approval from the VP of Sales.

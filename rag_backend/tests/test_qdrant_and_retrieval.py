@@ -2,7 +2,9 @@
 
 import asyncio
 
-from app.exceptions import DuplicateDocumentError
+import pytest
+
+from app.exceptions import DuplicateDocumentError, VectorStoreError
 from app.ingestion_service import IngestionService
 from app.retriever import VectorRetriever
 from tests.conftest import make_memory_store
@@ -91,6 +93,38 @@ def test_insert_retrieve_department_acl_update_and_delete(test_settings, fake_em
             assert deleted is True
             assert await store.delete_document(public_doc.document_id) is False
             assert await retriever.retrieve("remote work policy", role="admin", match_roles=["admin"]) == []
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_failed_upload_leaves_no_chunks_behind(test_settings, fake_embeddings, monkeypatch):
+    monkeypatch.setattr("app.qdrant_store._UPSERT_BATCH_SIZE", 1)
+
+    async def scenario():
+        store = make_memory_store()
+        service = IngestionService(test_settings, fake_embeddings, store)
+        text = b"\n\n".join(b"Remote work policy paragraph. " * 7 for _ in range(4))
+        real_upsert = store.client.upsert
+        calls = 0
+
+        async def fail_on_second_batch(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise ConnectionError("qdrant went away")
+            return await real_upsert(**kwargs)
+
+        try:
+            monkeypatch.setattr(store.client, "upsert", fail_on_second_batch)
+            with pytest.raises(VectorStoreError):
+                await service.ingest_file("policy.txt", text)
+            assert await store.list_documents(role="admin") == []
+
+            monkeypatch.setattr(store.client, "upsert", real_upsert)
+            doc = await service.ingest_file("policy.txt", text)
+            assert doc.chunk_count > 1
         finally:
             await store.close()
 

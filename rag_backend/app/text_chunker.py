@@ -1,4 +1,4 @@
-"""Semantic text chunking with min/max size guards (single V3 chunking strategy)."""
+"""Splits extracted text into chunks at topic boundaries."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +11,12 @@ from app.text_extractor import ExtractedSection
 EmbedTextsFn = Callable[[list[str]], list[list[float]]]
 
 # Split on blank lines first, then line breaks or sentence endings
-_UNIT_SPLIT_RE = re.compile(r"(?:\n\s*\n+|(?<=[.!?])\s+(?=[A-Z0-9#\"']))")
+# "3. EQUITY GRANTS" is a numbered heading, not the end of a sentence
+_UNIT_SPLIT_RE = re.compile(
+    r"(?:\n\s*\n+|(?<=[.!?])(?<!\b\d\.)(?<!\b\d\d\.)\s+(?=[A-Z0-9#\"']))"
+)
+_RULE_LINE_RE = re.compile(r"[=\-_*~\s]+")
+_MAX_HEADING_CHARS = 100
 
 
 @dataclass(frozen=True)
@@ -36,7 +41,7 @@ def _find_split_point(text: str, start: int, end: int) -> int:
 
 
 def _split_oversized_unit(text: str, max_chunk_size: int, chunk_overlap: int) -> list[str]:
-    """Internal max-size guard for a single giant block exceeding max_chunk_size."""
+    """Split a single block that is longer than max_chunk_size, with overlap."""
     cleaned = text.strip()
     if len(cleaned) <= max_chunk_size:
         return [cleaned] if cleaned else []
@@ -69,6 +74,29 @@ def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     if denom == 0.0:
         return 0.0
     return float(np.dot(a, b) / denom)
+
+
+def _is_heading(unit: str) -> bool:
+    """Tell whether a block is a lone title line, ignoring ===== style rules around it."""
+    lines = [ln.strip() for ln in unit.splitlines() if not _RULE_LINE_RE.fullmatch(ln)]
+    text = " ".join(line for line in lines if line)
+    if not text:
+        return True
+    if re.fullmatch(r"\d{1,2}\.", text):
+        return True
+    return len(lines) == 1 and len(text) <= _MAX_HEADING_CHARS and text[-1] not in ".!?;,"
+
+
+def _take_trailing_headings(parts: list[str], room: int) -> list[str]:
+    """Remove headings from the end of parts, if something else is left and they fit in room."""
+    start = len(parts)
+    while start > 1 and _is_heading(parts[start - 1]):
+        start -= 1
+    headings = parts[start:]
+    if sum(len(part) + 2 for part in headings) > room:
+        return []
+    del parts[start:]
+    return headings
 
 
 def _split_semantic_units(text: str, max_chunk_size: int, chunk_overlap: int) -> list[str]:
@@ -136,9 +164,11 @@ def semantic_chunk_text(
         )
 
         if should_split:
+            # A heading belongs to what follows it
+            headings = _take_trailing_headings(current_parts, max_chunk_size - len(unit))
             chunks.append("\n\n".join(current_parts))
-            current_parts = [unit]
-            current_len = len(unit)
+            current_parts = [*headings, unit]
+            current_len = len("\n\n".join(current_parts))
         else:
             current_parts.append(unit)
             current_len = candidate_len

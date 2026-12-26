@@ -73,12 +73,6 @@ function createFakePostgresDb(seedUsers = []) {
         created_at: u.created_at,
       }));
     },
-    async updateUserDepartment(userId, department) {
-      const u = users.get(userId);
-      if (!u) return null;
-      u.department = department;
-      return { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
-    },
     async updateUserByAdmin(userId, { name, email, passwordHash, department }) {
       const u = users.get(userId);
       if (!u) return null;
@@ -413,6 +407,19 @@ describe("PostgreSQL configuration & Render SSL", () => {
     assert.deepEqual(executed[0].params, [42]);
   });
 
+  it("does not limit documents to the built-in departments on startup", async () => {
+    const executed = [];
+    const db = new AppDatabase({
+      async query(sql) {
+        executed.push(sql);
+        return { rows: [] };
+      },
+    });
+    await db.initialize();
+    // Re-adding a fixed list fails once a document belongs to a custom department
+    assert.equal(executed.some((sql) => /CHECK \(department IN/.test(sql)), false);
+  });
+
   it("enables strict certificate validation when DB_SSL_CA is provided", () => {
     const ssl = resolveSslOption({
       databaseUrl: "postgresql://u:p@dpg-1.oregon-postgres.render.com/db",
@@ -450,8 +457,8 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     ]);
 
     const fakeRagClient = {
-      async askQuestion(question, role, allowedRoles, history = []) {
-        ragCalls.push({ action: "ask", question, role, allowedRoles, history });
+      async askQuestion(question, role, allowedRoles, history = [], traceMeta = null) {
+        ragCalls.push({ action: "ask", question, role, allowedRoles, history, traceMeta });
         return { answer: `Answer for ${role}: ${question}`, citations: [], insufficient_context: false, role };
       },
       async listDocuments(role, allowedRoles) {
@@ -897,6 +904,38 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     );
   });
 
+  it("shortens long archived answers before sending them as history", async () => {
+    const login = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const headers = {
+      "Content-Type": "application/json",
+      Cookie: extractCookiePair(login.headers["set-cookie"]),
+    };
+    const first = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers,
+      body: { question: "Q1" },
+    });
+    database._chatHistory[1].content = "x".repeat(5000);
+
+    const followUp = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers,
+      body: { question: "Q2", conversation_id: first.body.conversation_id },
+    });
+    assert.equal(followUp.status, 200);
+    const { history } = ragCalls[ragCalls.length - 1];
+    assert.equal(history[1].content.length, 4000);
+    // The archive itself keeps the full answer
+    assert.equal(database._chatHistory[1].content.length, 5000);
+  });
+
   it("manages V4 session memory: unique UUID, parent_id linking, 10-msg cap, 2h expiry archive, and cross-user isolation", async () => {
     const salesLogin = await request(server, {
       method: "POST",
@@ -947,7 +986,7 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     assert.equal(firstAssistant.role, "assistant");
     assert.equal(firstAssistant.parent_id, firstUser.id);
 
-    // Turn 7 forwards strictly last 10 messages (5 Q&A pairs: Q2..Q6), NOT Q1
+    // Turn 7 forwards strictly last 10 messages (5 Q&A pairs: Q2..Q6), NOT Q1, plus V5 traceMeta
     const turn7 = await request(server, {
       method: "POST",
       path: "/api/ask",
@@ -955,10 +994,12 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       body: { question: "Q7", conversation_id: convId },
     });
     assert.equal(turn7.status, 200);
-    const sentHistory = ragCalls[ragCalls.length - 1].history;
+    const lastAsk = ragCalls[ragCalls.length - 1];
+    const sentHistory = lastAsk.history;
     assert.equal(sentHistory.length, 10);
     assert.equal(sentHistory[0].content, "Q2");
     assert.equal(sentHistory[sentHistory.length - 2].content, "Q6");
+    assert.deepEqual(lastAsk.traceMeta, { conversationId: convId, userId: "2" });
 
     // Cross-user isolation: HR cannot reuse Sales's conversation_id
     const crossUser = await request(server, {

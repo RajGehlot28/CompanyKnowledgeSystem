@@ -1,4 +1,4 @@
-"""Pydantic models for API requests and responses (ACL metadata & V4 session history)."""
+"""Request and response models for the API."""
 
 from typing import Literal
 

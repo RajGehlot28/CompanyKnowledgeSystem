@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import io
 
 from docx import Document as DocxDocument
+from docx.table import Table
 import fitz  # PyMuPDF
 
 from app.exceptions import ExtractionError
@@ -36,12 +37,14 @@ def extract_docx(data: bytes) -> list[ExtractedSection]:
     parts: list[str] = []
     try:
         doc = DocxDocument(io.BytesIO(data))
-        for paragraph in doc.paragraphs:
-            text = paragraph.text.strip()
-            if text:
-                parts.append(text)
-        for table in doc.tables:
-            for row in table.rows:
+        # Walk the body in order so a table stays under its heading
+        for block in doc.iter_inner_content():
+            if not isinstance(block, Table):
+                text = block.text.strip()
+                if text:
+                    parts.append(text)
+                continue
+            for row in block.rows:
                 row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
                 if row_text:
                     parts.append(row_text)

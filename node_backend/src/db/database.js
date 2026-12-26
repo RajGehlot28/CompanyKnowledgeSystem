@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Safe idempotent migrations for existing V1/V2 databases
+-- Older databases were created without this column
 ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'operations';
 ALTER TABLE users ALTER COLUMN department SET DEFAULT 'operations';
 
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS documents (
   document_id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
   file_type TEXT NOT NULL,
-  department TEXT NOT NULL CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive')),
+  department TEXT NOT NULL CONSTRAINT documents_department_check CHECK (department ~ '^[a-z][a-z0-9_]{1,30}$'),
   allowed_roles TEXT[] NOT NULL,
   chunk_count INTEGER NOT NULL DEFAULT 0,
   content_hash TEXT UNIQUE,
@@ -68,16 +68,6 @@ UPDATE documents SET department = 'operations' WHERE department = 'general';
 UPDATE documents
   SET allowed_roles = array_remove(allowed_roles, 'general')
   WHERE 'general' = ANY(allowed_roles);
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'documents_department_check'
-  ) THEN
-    ALTER TABLE documents DROP CONSTRAINT documents_department_check;
-  END IF;
-  ALTER TABLE documents ADD CONSTRAINT documents_department_check
-    CHECK (department IN ('hr', 'sales', 'legal', 'finance', 'engineering', 'marketing', 'operations', 'executive'));
-END $$;
 `;
 
 const MIGRATE_DROP_SENSITIVITY_SQL = `
@@ -270,17 +260,6 @@ class AppDatabase {
     return rows;
   }
 
-  async updateUserDepartment(userId, department) {
-    const { rows } = await this.pool.query(
-      `UPDATE users
-       SET department = $1
-       WHERE id = $2
-       RETURNING id, name, email, role, department, created_at`,
-      [department, userId]
-    );
-    return rows[0] || null;
-  }
-
   async updateUserByAdmin(userId, { name, email, passwordHash, department }) {
     const setClauses = [];
     const params = [];
@@ -417,17 +396,6 @@ class AppDatabase {
     return rows[0] || null;
   }
 
-  async updateAdminCredentials(oldEmails, newEmail, newPasswordHash) {
-    const { rows } = await this.pool.query(
-      `UPDATE users
-       SET email = $1, password_hash = $2
-       WHERE role = 'admin' AND (LOWER(email) = ANY($3::text[]))
-       RETURNING id, email, role, department`,
-      [newEmail.toLowerCase(), newPasswordHash, oldEmails.map((e) => e.toLowerCase())]
-    );
-    return rows[0] || null;
-  }
-
   async createSession(tokenHash, userId, expiresAtIso) {
     await this.pool.query(
       `INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
@@ -453,7 +421,7 @@ class AppDatabase {
   }
 
   async upsertDocument(doc, uploadedByUserId = null) {
-    // Clean up stale document_id if a full Qdrant re-ingest assigned a new UUID for the same hash
+    // Re-ingesting into Qdrant gives the same file a new document_id, so drop the old row
     if (doc.content_hash) {
       await this.pool.query(
         "DELETE FROM documents WHERE content_hash = $1 AND document_id <> $2",

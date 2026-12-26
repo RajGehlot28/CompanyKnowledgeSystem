@@ -21,6 +21,7 @@ from app.eval_service import DEFAULT_RESULTS_DIR, EvalService, sanitize_run_id
 from app.exceptions import AppError
 from app.llm_service import create_llm_provider
 from app.logger import configure_logging
+from app.observability import ObservabilityManager
 from app.qdrant_store import QdrantStore
 from app.rag_pipeline import RAGPipeline
 from app.reranker import create_reranker
@@ -145,6 +146,7 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
     print(f"Saving incrementally to: {DEFAULT_RESULTS_DIR / f'{run_id}.json'}")
 
     embeddings = create_embedding_provider(settings)
+    observability = ObservabilityManager.from_settings(settings)
     store = QdrantStore.from_settings(settings)
     try:
         reranker = create_reranker(settings)
@@ -157,6 +159,8 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
             candidate_k=settings.candidate_k,
             reranker=reranker,
             rerank_top_k=settings.rerank_top_k,
+            rerank_keep_fused=settings.rerank_keep_fused,
+            observability=observability,
         )
         rag_llm = create_llm_provider(settings)
         judge_llm = create_llm_provider(settings, model_override=settings.eval_judge_model)
@@ -165,6 +169,11 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
             llm_provider=rag_llm,
             enable_query_decomposition=settings.enable_query_decomposition,
             max_sub_questions=settings.max_sub_questions,
+            observability=observability,
+            model_name=settings.llm_model,
+            provider_name=settings.llm_provider,
+            capture_rag_context=settings.capture_rag_context,
+            max_context_chars=settings.max_context_chars,
         )
 
         latest_summary = run_data["summary"]
@@ -199,6 +208,8 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
         _print_summary(run_id, latest_summary)
         return 0
     finally:
+        observability.flush()
+        observability.shutdown()
         await store.close()
 
 
