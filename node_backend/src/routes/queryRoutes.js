@@ -2,6 +2,8 @@
 
 const crypto = require("crypto");
 const express = require("express");
+const { createUserLimiter, secondsUntilUtcMidnight } = require("../middleware/rateLimits");
+const logger = require("../logger");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -24,11 +26,17 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
   const historyWindow = (config && config.chatHistoryWindow) || 10;
   const idleHours = (config && config.chatIdleHours) || 2;
 
+  const askLimiter = createUserLimiter({
+    windowMs: 60 * 1000,
+    max: config.askPerMinute,
+    message: "You're asking questions too quickly. Please wait a minute and try again.",
+  });
+
   router.post("/chat/new", requireAuth, (_req, res) => {
     return res.status(200).json({ conversation_id: crypto.randomUUID() });
   });
 
-  router.post("/ask", requireAuth, async (req, res, next) => {
+  router.post("/ask", requireAuth, askLimiter, async (req, res, next) => {
     try {
       const rawQuestion = req.body ? req.body.question : "";
       if (typeof rawQuestion !== "string") {
@@ -84,13 +92,36 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
         }
       }
 
-      const result = await ragClient.askQuestion(
+      const withinDailyLimit = await database.claimDailyQuestion(
+        req.user.id,
+        config.askPerDay,
+        config.askTokensPerDay
+      );
+      if (!withinDailyLimit) {
+        const retryAfter = secondsUntilUtcMidnight();
+        const hours = Math.ceil(retryAfter / 3600);
+        res.set("Retry-After", String(retryAfter));
+        return res.status(429).json({
+          error: `You've reached today's question limit. It resets in about ${hours} hour${hours === 1 ? "" : "s"}.`,
+        });
+      }
+
+      const { total_tokens: totalTokens, ...result } = await ragClient.askQuestion(
         question,
         context.role,
         context.allowed_roles,
         history,
         { conversationId, userId: String(req.user.id) }
       );
+
+      if (totalTokens > 0) {
+        try {
+          await database.addDailyTokens(req.user.id, totalTokens);
+        } catch (err) {
+          // The answer is already paid for, so still return it
+          logger.error(`Could not record token usage: ${err.message}`);
+        }
+      }
 
       // parentId links the answer to the question it replied to
       const userRow = await database.appendChatMessage({
