@@ -15,6 +15,7 @@ const { createQueryRouter } = require("./routes/queryRoutes");
 const { createUserRouter } = require("./routes/userRoutes");
 const { createDepartmentRouter } = require("./routes/departmentRoutes");
 const { createEvalRouter } = require("./routes/evalRoutes");
+const { createChatLogRouter } = require("./routes/chatLogRoutes");
 
 function createApp({ config, database, ragClient }) {
   const app = express();
@@ -74,7 +75,8 @@ function createApp({ config, database, ragClient }) {
     createDepartmentRouter({ authService, config, database, ragClient, requireAuth, requireRole })
   );
   app.use("/api/eval", createEvalRouter({ authService, ragClient, requireAuth, requireRole }));
-  app.use("/api", createQueryRouter({ authService, ragClient, requireAuth }));
+  app.use("/api/admin/chats", createChatLogRouter({ database, requireAuth, requireRole }));
+  app.use("/api", createQueryRouter({ authService, database, ragClient, config, requireAuth }));
 
   // Return JSON 404 for unknown API endpoints
   app.use("/api", (_req, res) => {

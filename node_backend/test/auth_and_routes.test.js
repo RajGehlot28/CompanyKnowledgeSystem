@@ -17,6 +17,8 @@ function createFakePostgresDb(seedUsers = []) {
   const users = new Map();
   const sessions = new Map();
   const documents = new Map();
+  const chatHistory = [];
+  let nextChatId = 1;
   const departments = new Map([
     ["hr", { name: "hr", display_name: "HR", is_document_only: false, created_at: new Date().toISOString() }],
     ["sales", { name: "sales", display_name: "Sales", is_document_only: false, created_at: new Date().toISOString() }],
@@ -31,9 +33,11 @@ function createFakePostgresDb(seedUsers = []) {
 
   for (const u of seedUsers) {
     const id = nextId++;
+    const email = u.email.toLowerCase();
     users.set(id, {
       id,
-      email: u.email.toLowerCase(),
+      name: u.name || email.split("@")[0],
+      email,
       password_hash: hashPassword(u.password),
       role: u.role,
       department: u.department || "operations",
@@ -52,7 +56,7 @@ function createFakePostgresDb(seedUsers = []) {
     async findUserById(userId) {
       const u = users.get(userId);
       return u
-        ? { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at }
+        ? { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, created_at: u.created_at }
         : null;
     },
     async getUserRoleById(userId) {
@@ -62,6 +66,7 @@ function createFakePostgresDb(seedUsers = []) {
     async listUsers() {
       return Array.from(users.values()).map((u) => ({
         id: u.id,
+        name: u.name,
         email: u.email,
         role: u.role,
         department: u.department,
@@ -72,11 +77,12 @@ function createFakePostgresDb(seedUsers = []) {
       const u = users.get(userId);
       if (!u) return null;
       u.department = department;
-      return { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
+      return { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
     },
-    async updateUserByAdmin(userId, { email, passwordHash, department }) {
+    async updateUserByAdmin(userId, { name, email, passwordHash, department }) {
       const u = users.get(userId);
       if (!u) return null;
+      if (name !== undefined) u.name = name;
       if (email !== undefined) {
         const norm = email.toLowerCase();
         for (const other of users.values()) {
@@ -90,7 +96,7 @@ function createFakePostgresDb(seedUsers = []) {
       }
       if (passwordHash !== undefined) u.password_hash = passwordHash;
       if (department !== undefined) u.department = department;
-      return { id: u.id, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
+      return { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, created_at: u.created_at };
     },
     async deleteUserSessions(userId) {
       for (const [hash, s] of sessions.entries()) {
@@ -160,7 +166,7 @@ function createFakePostgresDb(seedUsers = []) {
       }
       return count;
     },
-    async createUser(email, passwordHash, role, department = "operations") {
+    async createUser(email, passwordHash, role, department = "operations", name = null) {
       const normalized = email.toLowerCase();
       for (const u of users.values()) {
         if (u.email.toLowerCase() === normalized) {
@@ -172,6 +178,7 @@ function createFakePostgresDb(seedUsers = []) {
       const id = nextId++;
       const row = {
         id,
+        name: name && String(name).trim() ? String(name).trim() : normalized.split("@")[0],
         email: normalized,
         password_hash: passwordHash,
         role,
@@ -181,6 +188,7 @@ function createFakePostgresDb(seedUsers = []) {
       users.set(id, row);
       return {
         id: row.id,
+        name: row.name,
         email: row.email,
         role: row.role,
         department: row.department,
@@ -226,6 +234,91 @@ function createFakePostgresDb(seedUsers = []) {
     },
     async deleteDocumentRecord(documentId) {
       return documents.delete(documentId);
+    },
+    async getConversationOwner(conversationId) {
+      const hit = chatHistory.find((row) => row.conversation_id === conversationId);
+      return hit ? hit.user_id : null;
+    },
+    async getRecentMessages(userId, conversationId, limit = 10, maxIdleHours = 2) {
+      const matching = chatHistory
+        .filter((row) => row.user_id === userId && row.conversation_id === conversationId)
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id)
+        .slice(0, limit);
+      if (matching.length === 0) return { expired: false, messages: [] };
+      const latestMs = new Date(matching[0].created_at).getTime();
+      if (latestMs < Date.now() - maxIdleHours * 60 * 60 * 1000) {
+        return { expired: true, messages: [] };
+      }
+      return {
+        expired: false,
+        messages: matching.slice().reverse().map((r) => ({ role: r.role, content: r.content })),
+      };
+    },
+    async appendChatMessage({
+      userId,
+      conversationId,
+      parentId = null,
+      role,
+      content,
+      insufficientContext = null,
+      sources = null,
+    }) {
+      const row = {
+        id: nextChatId++,
+        user_id: userId,
+        conversation_id: conversationId,
+        parent_id: parentId,
+        role,
+        content,
+        insufficient_context: insufficientContext,
+        sources,
+        created_at: new Date().toISOString(),
+      };
+      chatHistory.push(row);
+      return { ...row };
+    },
+    _chatHistory: chatHistory,
+    async listChatEmployees({ department = null, search = null } = {}) {
+      const cleanDept = department ? String(department).toLowerCase() : null;
+      const cleanSearch = search ? String(search).toLowerCase() : null;
+      return Array.from(users.values())
+        .filter((u) => (!cleanDept || u.department === cleanDept))
+        .filter(
+          (u) =>
+            !cleanSearch ||
+            u.email.toLowerCase().includes(cleanSearch) ||
+            String(u.name || "").toLowerCase().includes(cleanSearch)
+        )
+        .map((u) => {
+          const rows = chatHistory.filter((r) => r.user_id === u.id);
+          const convs = new Set(rows.map((r) => r.conversation_id));
+          const latest = rows.reduce((max, r) => (!max || r.created_at > max ? r.created_at : max), null);
+          return {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            department: u.department,
+            created_at: u.created_at,
+            message_count: rows.length,
+            conversation_count: convs.size,
+            last_message_at: latest,
+          };
+        })
+        .sort((a, b) => String(b.last_message_at || "").localeCompare(String(a.last_message_at || "")) || a.email.localeCompare(b.email));
+    },
+    async listUserChatMessages(userId, { from = null, to = null, limit = 1000 } = {}) {
+      const fromMs = from ? Date.parse(from) : null;
+      const toMs = to ? Date.parse(to) : null;
+      const filtered = chatHistory
+        .filter((r) => r.user_id === userId)
+        .filter((r) => fromMs === null || Date.parse(r.created_at) >= fromMs)
+        .filter((r) => toMs === null || Date.parse(r.created_at) <= toMs)
+        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
+      return {
+        messages: filtered.slice(0, limit),
+        truncated: filtered.length > limit,
+      };
     },
     async close() {},
   };
@@ -357,9 +450,9 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     ]);
 
     const fakeRagClient = {
-      async askQuestion(question, role, allowedRoles) {
-        ragCalls.push({ action: "ask", question, role, allowedRoles });
-        return { answer: `Answer for ${role}`, citations: [], insufficient_context: false, role };
+      async askQuestion(question, role, allowedRoles, history = []) {
+        ragCalls.push({ action: "ask", question, role, allowedRoles, history });
+        return { answer: `Answer for ${role}: ${question}`, citations: [], insufficient_context: false, role };
       },
       async listDocuments(role, allowedRoles) {
         ragCalls.push({ action: "list", role, allowedRoles });
@@ -429,13 +522,22 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       method: "POST",
       path: "/api/auth/signup",
       headers: { "Content-Type": "application/json" },
-      body: { email: "New.Sales@mail.com", password: "StrongPassword!1", department: "sales", role: "admin" },
+      body: { name: "Raj Gupta", email: "New.Sales@mail.com", password: "StrongPassword!1", department: "sales", role: "admin" },
     });
     assert.equal(signupRes.status, 201);
+    assert.equal(signupRes.body.user.name, "Raj Gupta");
     assert.equal(signupRes.body.user.email, "new.sales@mail.com");
     assert.equal(signupRes.body.user.role, "user");
     assert.equal(signupRes.body.user.department, "sales");
     assert.deepEqual(signupRes.body.user.allowed_roles, ["all", "sales"]);
+
+    const shortName = await request(server, {
+      method: "POST",
+      path: "/api/auth/signup",
+      headers: { "Content-Type": "application/json" },
+      body: { name: "A", email: "a@mail.com", password: "StrongPassword!1", department: "sales" },
+    });
+    assert.equal(shortName.status, 400);
 
     const badEmail = await request(server, {
       method: "POST",
@@ -793,5 +895,222 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       })).status,
       200
     );
+  });
+
+  it("manages V4 session memory: unique UUID, parent_id linking, 10-msg cap, 2h expiry archive, and cross-user isolation", async () => {
+    const salesLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const salesCookie = extractCookiePair(salesLogin.headers["set-cookie"]);
+
+    const hrLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const hrCookie = extractCookiePair(hrLogin.headers["set-cookie"]);
+
+    // Unauthenticated POST /api/chat/new rejected
+    assert.equal((await request(server, { method: "POST", path: "/api/chat/new" })).status, 401);
+
+    // Server generates distinct UUIDs
+    const c1 = await request(server, { method: "POST", path: "/api/chat/new", headers: { Cookie: salesCookie } });
+    const c2 = await request(server, { method: "POST", path: "/api/chat/new", headers: { Cookie: salesCookie } });
+    assert.equal(c1.status, 200);
+    assert.equal(c2.status, 200);
+    assert.notEqual(c1.body.conversation_id, c2.body.conversation_id);
+    const convId = c1.body.conversation_id;
+
+    // Ask 6 turns in same conversation (12 total rows archived permanently)
+    for (let i = 1; i <= 6; i += 1) {
+      const res = await request(server, {
+        method: "POST",
+        path: "/api/ask",
+        headers: { "Content-Type": "application/json", Cookie: salesCookie },
+        body: { question: `Q${i}`, conversation_id: convId },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.conversation_id, convId);
+      assert.equal(res.body.history_reset, false);
+    }
+
+    assert.equal(database._chatHistory.length, 12);
+    // parent_id on every assistant row points to its exact preceding user row
+    const firstUser = database._chatHistory[0];
+    const firstAssistant = database._chatHistory[1];
+    assert.equal(firstUser.role, "user");
+    assert.equal(firstUser.parent_id, null);
+    assert.equal(firstAssistant.role, "assistant");
+    assert.equal(firstAssistant.parent_id, firstUser.id);
+
+    // Turn 7 forwards strictly last 10 messages (5 Q&A pairs: Q2..Q6), NOT Q1
+    const turn7 = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers: { "Content-Type": "application/json", Cookie: salesCookie },
+      body: { question: "Q7", conversation_id: convId },
+    });
+    assert.equal(turn7.status, 200);
+    const sentHistory = ragCalls[ragCalls.length - 1].history;
+    assert.equal(sentHistory.length, 10);
+    assert.equal(sentHistory[0].content, "Q2");
+    assert.equal(sentHistory[sentHistory.length - 2].content, "Q6");
+
+    // Cross-user isolation: HR cannot reuse Sales's conversation_id
+    const crossUser = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers: { "Content-Type": "application/json", Cookie: hrCookie },
+      body: { question: "snooping?", conversation_id: convId },
+    });
+    assert.equal(crossUser.status, 403);
+
+    // 2-hour idle expiry rotates conversation_id without deleting archived rows
+    const oldTs = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    for (const row of database._chatHistory) {
+      if (row.conversation_id === convId) row.created_at = oldTs;
+    }
+    const afterExpiry = await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers: { "Content-Type": "application/json", Cookie: salesCookie },
+      body: { question: "after timeout", conversation_id: convId },
+    });
+    assert.equal(afterExpiry.status, 200);
+    assert.equal(afterExpiry.body.history_reset, true);
+    assert.notEqual(afterExpiry.body.conversation_id, convId);
+    assert.deepEqual(ragCalls[ragCalls.length - 1].history, []);
+    // Old 14 rows stay archived + 2 new rows added = 16 total
+    assert.equal(database._chatHistory.length, 16);
+  });
+
+  it("exposes admin-only employee chat log directory, search/department filters, and date-time range queries", async () => {
+    const adminLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "admin@mail.com", password: "admin@123", portal: "admin" },
+    });
+    const adminCookie = extractCookiePair(adminLogin.headers["set-cookie"]);
+
+    const hrLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "hr@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const hrCookie = extractCookiePair(hrLogin.headers["set-cookie"]);
+
+    const salesLogin = await request(server, {
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "sales@mail.com", password: "UserTestPassword!1", portal: "employee" },
+    });
+    const salesCookie = extractCookiePair(salesLogin.headers["set-cookie"]);
+
+    // Non-admins blocked with 403
+    assert.equal(
+      (await request(server, { method: "GET", path: "/api/admin/chats/employees", headers: { Cookie: hrCookie } })).status,
+      403
+    );
+    assert.equal(
+      (await request(server, { method: "GET", path: "/api/admin/chats/users/2", headers: { Cookie: hrCookie } })).status,
+      403
+    );
+
+    // Seed two dated Q&A turns for sales@mail.com (userId=2)
+    await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers: { "Content-Type": "application/json", Cookie: salesCookie },
+      body: { question: "Early question" },
+    });
+    await request(server, {
+      method: "POST",
+      path: "/api/ask",
+      headers: { "Content-Type": "application/json", Cookie: salesCookie },
+      body: { question: "Recent question" },
+    });
+    database._chatHistory[0].created_at = "2026-12-01T10:00:00.000Z";
+    database._chatHistory[1].created_at = "2026-12-01T10:00:02.000Z";
+    database._chatHistory[2].created_at = "2026-12-20T15:30:00.000Z";
+    database._chatHistory[3].created_at = "2026-12-20T15:30:02.000Z";
+
+    // Directory department & search filters
+    const byDept = await request(server, {
+      method: "GET",
+      path: "/api/admin/chats/employees?department=sales",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(byDept.status, 200);
+    assert.equal(byDept.body.employees.length, 1);
+    assert.equal(byDept.body.employees[0].email, "sales@mail.com");
+    assert.equal(byDept.body.employees[0].message_count, 4);
+
+    const bySearch = await request(server, {
+      method: "GET",
+      path: "/api/admin/chats/employees?search=hr@",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(bySearch.status, 200);
+    assert.equal(bySearch.body.employees.length, 1);
+    assert.equal(bySearch.body.employees[0].email, "hr@mail.com");
+
+    // Admin renames sales user and searches chat logs by name
+    await request(server, {
+      method: "PATCH",
+      path: "/api/users/2",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: { name: "Priya Sharma" },
+    });
+    const byName = await request(server, {
+      method: "GET",
+      path: "/api/admin/chats/employees?search=priya",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(byName.status, 200);
+    assert.equal(byName.body.employees.length, 1);
+    assert.equal(byName.body.employees[0].name, "Priya Sharma");
+    assert.equal(byName.body.employees[0].email, "sales@mail.com");
+
+    // Date-time range filter returns strictly the matching turn
+    const filtered = await request(server, {
+      method: "GET",
+      path: `/api/admin/chats/users/2?from=${encodeURIComponent("2026-12-15T00:00:00.000Z")}&to=${encodeURIComponent("2026-12-21T00:00:00.000Z")}`,
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(filtered.status, 200);
+    assert.equal(filtered.body.messages.length, 2);
+    assert.equal(filtered.body.messages[0].role, "user");
+    assert.equal(filtered.body.messages[0].content, "Recent question");
+    assert.equal(filtered.body.messages[1].role, "assistant");
+
+    // Validation & 404 guards
+    assert.equal(
+      (await request(server, {
+        method: "GET",
+        path: "/api/admin/chats/users/2?from=2026-12-25T00:00:00Z&to=2026-12-01T00:00:00Z",
+        headers: { Cookie: adminCookie },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await request(server, {
+        method: "GET",
+        path: "/api/admin/chats/users/999",
+        headers: { Cookie: adminCookie },
+      })).status,
+      404
+    );
+
+    // Page served cleanly
+    const page = await request(server, { method: "GET", path: "/chat-logs.html" });
+    assert.equal(page.status, 200);
+    assert.match(page.raw, /Employee Chat Logs/);
   });
 });

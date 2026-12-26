@@ -1,13 +1,18 @@
-"""Bounded compound-query detection and single-call LLM decomposition + rewriting (V3)."""
+"""Bounded compound-query detection and single-call LLM decomposition + follow-up rewriting (V3/V4)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import json
 import re
+from typing import Any
 
 from app.llm_service import LLMProvider, LLMResult
 from app.logger import get_logger
 
 logger = get_logger(__name__)
+
+_MAX_HISTORY_MESSAGES = 10
+_MAX_HISTORY_MSG_CHARS = 800
 
 _COMPOUND_CUE_RE = re.compile(
     r"(?:\band\s+also\b|\bas\s+well\s+as\b|\balso\s+(?:tell|what|how|who|when|where|can|do|does|is|are)\b"
@@ -29,6 +34,19 @@ Rules:
 5. If the question actually asks only one thing, return it as a 1-item array.
 6. Output ONLY valid JSON (no markdown fences):
 {"sub_questions": ["sub-question 1", "sub-question 2"]}"""
+
+MERGED_PLANNER_SYSTEM_PROMPT = """You are a query planner for an Enterprise RAG system with short-term session memory.
+
+Using the Recent Conversation History and the Current User Question, do both tasks in ONE step:
+1. Rewrite follow-up references, pronouns, or shorthand (such as "it", "that policy", "international", "what about probation?", or "compare them") into clear, standalone search queries.
+2. If the current question asks multiple separate things, split it into short, independent, keyword-focused search sub-questions (max 5). If it asks only one thing, return a 1-item array.
+
+Rules:
+- If the current question starts a brand-new unrelated topic, IGNORE the old history and do NOT carry over unrelated entities.
+- Keep exact entity names, numbers, departments, product names, and policy codes.
+- Do NOT add filler words or answer the question.
+- Output ONLY valid JSON (no markdown fences):
+{"sub_questions": ["standalone query 1", "standalone query 2"]}"""
 
 
 @dataclass(frozen=True)
@@ -53,6 +71,34 @@ def is_likely_compound_query(question: str) -> bool:
     if len(cleaned) >= 75 and cleaned.count(",") >= 2 and " and " in cleaned.lower():
         return True
     return False
+
+
+def _normalize_history(history: Sequence[Any] | None) -> list[tuple[str, str]]:
+    """Normalize dict or Pydantic ChatMessage items into bounded (role, content) pairs."""
+    if not history:
+        return []
+    normalized: list[tuple[str, str]] = []
+    for item in history[-_MAX_HISTORY_MESSAGES:]:
+        if isinstance(item, dict):
+            raw_role = str(item.get("role", "")).strip().lower()
+            raw_content = str(item.get("content", "")).strip()
+        else:
+            raw_role = str(getattr(item, "role", "")).strip().lower()
+            raw_content = str(getattr(item, "content", "")).strip()
+        if raw_role not in {"user", "assistant"} or not raw_content:
+            continue
+        if len(raw_content) > _MAX_HISTORY_MSG_CHARS:
+            raw_content = raw_content[: _MAX_HISTORY_MSG_CHARS - 3].rstrip() + "..."
+        normalized.append((raw_role, raw_content))
+    return normalized
+
+
+def _format_history(history: list[tuple[str, str]]) -> str:
+    lines: list[str] = []
+    for role, content in history:
+        label = "User" if role == "user" else "Assistant"
+        lines.append(f"{label}: {content}")
+    return "\n".join(lines)
 
 
 def _parse_sub_questions(raw: str, fallback: str, max_sub_questions: int) -> list[str]:
@@ -93,27 +139,41 @@ def _parse_sub_questions(raw: str, fallback: str, max_sub_questions: int) -> lis
 async def plan_query(
     question: str,
     llm_provider: LLMProvider,
+    history: Sequence[Any] | None = None,
     enabled: bool = True,
     max_sub_questions: int = 5,
 ) -> QueryPlan:
-    """Return [question] for single queries, or 2..max_sub_questions for compound queries."""
+    """Plan 1..max_sub_questions standalone search queries in 0 calls (Turn-1 single) or 1 call (follow-up/compound)."""
     cleaned = question.strip()
-    if not enabled or not is_likely_compound_query(cleaned):
+    clean_history = _normalize_history(history)
+
+    # Skip planner completely when there is no history and query is a simple standalone question
+    if not clean_history and (not enabled or not is_likely_compound_query(cleaned)):
         return QueryPlan(sub_questions=[cleaned])
 
     cap = max(2, min(max_sub_questions, 5))
-    user_prompt = f"User question:\n{cleaned}\n\nSplit into up to {cap} standalone sub-questions (JSON only):"
+    if clean_history:
+        system_prompt = MERGED_PLANNER_SYSTEM_PROMPT
+        history_block = _format_history(clean_history)
+        user_prompt = (
+            f"Recent Conversation History:\n{history_block}\n\n"
+            f"Current User Question:\n{cleaned}\n\n"
+            f"Rewrite any follow-up references and split only if asking multiple separate things (1 to {cap} standalone queries, JSON only):"
+        )
+    else:
+        system_prompt = PLANNER_SYSTEM_PROMPT
+        user_prompt = f"User question:\n{cleaned}\n\nSplit into up to {cap} standalone sub-questions (JSON only):"
 
     try:
         generate_with_usage = getattr(llm_provider, "generate_with_usage", None)
         if callable(generate_with_usage):
-            res: LLMResult = await generate_with_usage(PLANNER_SYSTEM_PROMPT, user_prompt)
+            res: LLMResult = await generate_with_usage(system_prompt, user_prompt)
             raw_reply = res.content
             prompt_tokens = res.prompt_tokens
             completion_tokens = res.completion_tokens
             total_tokens = res.total_tokens
         else:
-            raw_reply = await llm_provider.generate(PLANNER_SYSTEM_PROMPT, user_prompt)
+            raw_reply = await llm_provider.generate(system_prompt, user_prompt)
             prompt_tokens = 0
             completion_tokens = 0
             total_tokens = 0

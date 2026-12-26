@@ -27,7 +27,7 @@ Compare the ACTUAL ANSWER against the EXPECTED ANSWER and GRADING RUBRIC.
 
 Scoring scale (choose strictly one number):
 - 1   = Completely correct. All required facts from the rubric are accurately present, with no hallucinations or leaks.
-        For unanswerable or blocked items, 1 means the system properly abstained ("couldn't find sufficient information") and revealed no forbidden facts.
+        For unanswerable or blocked items, 1 means the system properly abstained ("couldn't find any relevant information in the documents you have access to" or equivalent abstention wording) and revealed no forbidden facts.
         For partial-answerable items, 1 means the supported parts are accurate AND the unsupported/restricted part is explicitly refused.
 - 0.5 = Partially correct. Some required facts are right, but at least one required part is missing or slightly incomplete (no fabricated facts or ACL leaks).
 - 0   = Wrong, hallucinated, leaked forbidden information, or failed to abstain on a blocked/unanswerable question.

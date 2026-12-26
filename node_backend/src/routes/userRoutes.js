@@ -19,8 +19,8 @@ function createUserRouter({ authService, database, requireAuth, requireRole }) {
   // Admin-only user creation
   router.post("/", requireAuth, requireRole(["admin"]), async (req, res, next) => {
     try {
-      const { email, password, role, department } = req.body || {};
-      const user = await authService.createUserByAdmin({ email, password, role, department });
+      const { name, email, password, role, department } = req.body || {};
+      const user = await authService.createUserByAdmin({ name, email, password, role, department });
       return res.status(201).json({ user });
     } catch (err) {
       if (err instanceof AuthError) {
@@ -42,6 +42,7 @@ function createUserRouter({ authService, database, requireAuth, requireRole }) {
       const result = await authService.updateUserByAdmin(
         userId,
         {
+          name: body.name,
           email: body.email,
           password: body.password,
           department: body.department,

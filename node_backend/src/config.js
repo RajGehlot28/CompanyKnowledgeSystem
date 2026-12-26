@@ -64,6 +64,12 @@ function loadConfig(overrides = {}) {
     "MAX_FILES_PER_UPLOAD"
   );
   const ragTimeoutMs = parsePositiveInt(process.env.RAG_TIMEOUT_MS, 45000, "RAG_TIMEOUT_MS");
+  const chatHistoryWindow =
+    overrides.chatHistoryWindow ??
+    Math.min(parsePositiveInt(process.env.CHAT_HISTORY_WINDOW, 10, "CHAT_HISTORY_WINDOW"), 10);
+  const chatIdleHours =
+    overrides.chatIdleHours ??
+    parsePositiveInt(process.env.CHAT_IDLE_HOURS, 2, "CHAT_IDLE_HOURS");
 
   const seedAdminEmail = (
     overrides.seedAdminEmail ?? process.env.SEED_ADMIN_EMAIL ?? "admin@mail.com"
@@ -100,6 +106,8 @@ function loadConfig(overrides = {}) {
     maxFileSizeMb,
     maxFilesPerUpload,
     ragTimeoutMs,
+    chatHistoryWindow,
+    chatIdleHours,
     seedAdminEmail,
     seedAdminPassword,
     seedUserEmail,

@@ -1,4 +1,4 @@
-"""Qdrant vector database operations with ACL metadata pre-filtering (V2)."""
+"""Qdrant vector database operations with ACL metadata pre-filtering."""
 
 from dataclasses import dataclass
 from pathlib import Path

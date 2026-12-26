@@ -17,16 +17,16 @@
       <div class="hero-copy">
         <h2>Answers grounded strictly in your company knowledge.</h2>
         <p>
-          Ask questions in plain English and get cited, department-authorized answers powered by Qdrant vector search and Gemini.
+          Ask questions in plain English and get clean, department-authorized answers powered by Hybrid Search, Reranking, Qdrant, and Gemini.
         </p>
         <ul class="hero-points">
           <li><span class="hero-dot"></span>Department-level ACL isolation (HR, Sales, Legal, Finance, Engineering, Marketing, Operations)</li>
-          <li><span class="hero-dot"></span>Zero hallucinations — explicit citations on every answer</li>
-          <li><span class="hero-dot"></span>Independent, stateless questions with no hidden history</li>
+          <li><span class="hero-dot"></span>Grounded strictly in authorized company documents — zero fabricated answers</li>
+          <li><span class="hero-dot"></span>Short-term 5-turn session memory with automatic reset on reload or New Chat</li>
         </ul>
       </div>
 
-      <div class="hero-footer">V2 · Role &amp; Department Access Control</div>
+      <div class="hero-footer">V4 · Acme Cloud Technologies · Role &amp; Department Access Control</div>
     </aside>
 
     <main class="auth-panel">
@@ -63,6 +63,19 @@
         </form>
 
         <form id="signupForm" class="stack hidden" autocomplete="off">
+          <label class="field">
+            <span>Full Name</span>
+            <input
+              id="signupName"
+              name="name"
+              type="text"
+              minlength="2"
+              maxlength="80"
+              placeholder="e.g. Raj Gupta"
+              required
+            />
+          </label>
+
           <label class="field">
             <span>Email Address</span>
             <input

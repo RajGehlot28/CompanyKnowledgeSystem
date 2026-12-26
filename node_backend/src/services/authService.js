@@ -64,6 +64,17 @@ function normalizeEmail(rawEmail) {
   return String(rawEmail || "").trim().toLowerCase();
 }
 
+function normalizeUserName(rawName, fallbackEmail = "") {
+  const cleaned = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) {
+    return fallbackEmail ? fallbackEmail.split("@")[0] : "";
+  }
+  if (cleaned.length < 2 || cleaned.length > 80) {
+    throw new AuthError("Name must be between 2 and 80 characters.", 400);
+  }
+  return cleaned;
+}
+
 function computeEffectiveAllowedRoles(role, department) {
   if (role === "admin") {
     return ["admin"];
@@ -74,9 +85,12 @@ function computeEffectiveAllowedRoles(role, department) {
 
 function formatUser(user) {
   const department = DEPT_SLUG_RE.test(user.department || "") ? user.department : "operations";
+  const email = user.email || "";
+  const name = user.name && String(user.name).trim() ? String(user.name).trim() : email.split("@")[0];
   return {
     id: user.id,
-    email: user.email,
+    name,
+    email,
     role: user.role,
     department,
     allowed_roles: computeEffectiveAllowedRoles(user.role, department),
@@ -101,11 +115,12 @@ class AuthService {
     };
   }
 
-  async signupEmployee(rawEmail, password, department) {
+  async signupEmployee(rawEmail, password, department, rawName = undefined) {
     const email = normalizeEmail(rawEmail);
     if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
       throw new AuthError("Please enter a valid email address.", 400);
     }
+    const name = normalizeUserName(rawName, email);
     if (typeof password !== "string" || password.length < 8 || password.length > 128) {
       throw new AuthError("Password must be between 8 and 128 characters.", 400);
     }
@@ -128,7 +143,8 @@ class AuthService {
         email,
         hashPassword(password),
         "user",
-        cleanDept
+        cleanDept,
+        name
       );
     } catch (err) {
       if (err && err.code === "23505") {
@@ -205,11 +221,12 @@ class AuthService {
     return formatUser(user);
   }
 
-  async createUserByAdmin({ email: rawEmail, password, role = "user", department }) {
+  async createUserByAdmin({ name: rawName, email: rawEmail, password, role = "user", department }) {
     const email = normalizeEmail(rawEmail);
     if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
       throw new AuthError("Please enter a valid email address.", 400);
     }
+    const name = normalizeUserName(rawName, email);
     if (typeof password !== "string" || password.length < 8 || password.length > 128) {
       throw new AuthError("Password must be between 8 and 128 characters.", 400);
     }
@@ -230,7 +247,7 @@ class AuthService {
     }
 
     try {
-      return await this.database.createUser(email, hashPassword(password), cleanRole, cleanDept);
+      return await this.database.createUser(email, hashPassword(password), cleanRole, cleanDept, name);
     } catch (err) {
       if (err && err.code === "23505") {
         throw new AuthError("An account with that email already exists.", 409);
@@ -239,7 +256,7 @@ class AuthService {
     }
   }
 
-  async updateUserByAdmin(userId, { email: rawEmail, password, department }, actorUserId) {
+  async updateUserByAdmin(userId, { name: rawName, email: rawEmail, password, department }, actorUserId) {
     const target = await this.database.findUserById(userId);
     if (!target) {
       throw new AuthError("User not found.", 404);
@@ -247,6 +264,14 @@ class AuthService {
 
     const patch = {};
     let passwordChanged = false;
+
+    if (rawName !== undefined) {
+      const cleanedName = String(rawName || "").trim().replace(/\s+/g, " ");
+      if (cleanedName.length < 2 || cleanedName.length > 80) {
+        throw new AuthError("Name must be between 2 and 80 characters.", 400);
+      }
+      patch.name = cleanedName;
+    }
 
     if (rawEmail !== undefined) {
       const email = normalizeEmail(rawEmail);

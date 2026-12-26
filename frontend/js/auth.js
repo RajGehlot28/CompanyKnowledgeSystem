@@ -13,6 +13,7 @@ const loginBtn = document.getElementById("loginBtn");
 const loginError = document.getElementById("loginError");
 
 const signupForm = document.getElementById("signupForm");
+const signupName = document.getElementById("signupName");
 const signupEmail = document.getElementById("signupEmail");
 const signupDepartment = document.getElementById("signupDepartment");
 const signupPassword = document.getElementById("signupPassword");
@@ -60,7 +61,7 @@ function switchMode(mode) {
       : "Sign in to ask grounded questions over your department documents.";
   }
 
-  (isSignup ? signupEmail : loginEmail).focus();
+  (isSignup ? (signupName || signupEmail) : loginEmail).focus();
 }
 
 if (showLoginTab && showSignupTab) {
@@ -72,6 +73,7 @@ loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError(loginError);
   loginBtn.disabled = true;
+  loginBtn.classList.add("is-loading");
 
   try {
     const data = await window.Api.login(loginEmail.value.trim(), loginPassword.value, portal);
@@ -81,6 +83,7 @@ loginForm.addEventListener("submit", async (event) => {
     showError(loginError, err.message || "Sign in failed.");
   } finally {
     loginBtn.disabled = false;
+    loginBtn.classList.remove("is-loading");
   }
 });
 
@@ -89,19 +92,25 @@ if (signupForm) {
     event.preventDefault();
     clearError(signupError);
 
+    const name = signupName ? signupName.value.trim() : "";
     const email = signupEmail.value.trim();
     const department = signupDepartment ? signupDepartment.value : "hr";
     const password = signupPassword.value;
     const confirmPassword = signupConfirmPassword.value;
 
+    if (signupName && (name.length < 2 || name.length > 80)) {
+      showError(signupError, "Name must be between 2 and 80 characters.");
+      return;
+    }
     if (password !== confirmPassword) {
       showError(signupError, "Passwords do not match.");
       return;
     }
 
     signupBtn.disabled = true;
+    signupBtn.classList.add("is-loading");
     try {
-      const data = await window.Api.signup(email, password, department);
+      const data = await window.Api.signup(email, password, department, name);
       signupPassword.value = "";
       signupConfirmPassword.value = "";
       window.location.replace(dashboardForRole(data.user.role));
@@ -109,13 +118,14 @@ if (signupForm) {
       showError(signupError, err.message || "Sign up failed.");
     } finally {
       signupBtn.disabled = false;
+      signupBtn.classList.remove("is-loading");
     }
   });
 }
 
 async function redirectIfAuthenticated() {
   try {
-    const data = await window.Api.getCurrentUser();
+    const data = await window.Api.getCurrentUser({ silent: true });
     window.location.replace(dashboardForRole(data.user.role));
   } catch {
     loginEmail.focus();

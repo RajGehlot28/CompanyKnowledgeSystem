@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Employee Chat Logs — Enterprise Knowledge Platform</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="logsShell" class="admin-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark brand-mark-admin" aria-hidden="true">EK</div>
+        <div>
+          <div class="sidebar-brand-title">Knowledge Platform</div>
+          <div class="sidebar-brand-sub">Chat Audit Logs</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <a href="./admin-dashboard.html?tab=documents" class="nav-item nav-link">
+          Documents &amp; ACLs
+        </a>
+        <a href="./admin-dashboard.html?tab=users" class="nav-item nav-link">
+          Users &amp; Departments
+        </a>
+        <a href="./admin-dashboard.html?tab=ask" class="nav-item nav-link">
+          Ask Knowledge AI
+        </a>
+        <div class="nav-item active">Employee Chat Logs</div>
+        <a href="./eval.html" class="nav-item nav-link">
+          Golden Dataset Eval
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div id="adminAvatar" class="avatar avatar-admin" aria-hidden="true">AD</div>
+          <div>
+            <div id="adminEmail" class="user-name">admin@mail.com</div>
+            <div class="sidebar-user-sub">Permanent Archive</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-logout-dark btn-sm btn-full">Logout</button>
+      </div>
+    </aside>
+
+    <main class="admin-content">
+      <div id="logsError" class="alert alert-error hidden" role="alert"></div>
+
+      <!-- VIEW 1: All Employees Directory -->
+      <section id="directoryView" class="stack">
+        <header class="page-header">
+          <div>
+            <h1>Employee Chat Logs</h1>
+            <p class="muted small">
+              Filter by department or search by email, then click any account to inspect their full archived Q&amp;A history.
+            </p>
+          </div>
+          <button id="refreshDirBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </header>
+
+        <section class="kpi-grid kpi-grid-3" aria-label="Chat archive summary">
+          <div class="kpi-card">
+            <div class="kpi-label">Accounts Shown</div>
+            <div id="kpiAccounts" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Active Chatters</div>
+            <div id="kpiActiveChatters" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Archived Messages</div>
+            <div id="kpiTotalMessages" class="kpi-value">0</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="logs-filter-bar">
+            <label class="field logs-filter-search">
+              <span>Search Employee</span>
+              <input id="employeeSearch" type="search" maxlength="100" placeholder="Search by name or email..." />
+            </label>
+
+            <label class="field logs-filter-dept">
+              <span>Department</span>
+              <select id="deptFilter">
+                <option value="all">All Departments</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="dirLoading" class="skeleton-table hidden" role="status" aria-label="Loading employees">
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar pill"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+          </div>
+
+          <div id="dirEmpty" class="empty-state hidden">No employees match the current department or search filter.</div>
+
+          <div id="dirList" class="logs-employee-grid hidden" aria-label="Employees list"></div>
+        </section>
+      </section>
+
+      <!-- VIEW 2: Selected Employee Conversation History -->
+      <section id="detailView" class="stack hidden">
+        <header class="page-header">
+          <div class="logs-detail-heading">
+            <button id="backToDirBtn" type="button" class="btn btn-ghost btn-sm">← All Employees</button>
+            <div class="logs-selected-user">
+              <div id="selectedAvatar" class="avatar" aria-hidden="true">U</div>
+              <div>
+                <div class="logs-selected-row">
+                  <h1 id="selectedEmail" class="logs-selected-title"></h1>
+                  <span id="selectedRoleBadge" class="badge badge-user">EMPLOYEE</span>
+                  <span id="selectedDeptBadge" class="badge badge-dept-operations">OPERATIONS</span>
+                </div>
+                <p id="selectedSummary" class="muted small">Loading messages...</p>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Date & Time Range Filter -->
+        <section class="card">
+          <form id="dateFilterForm" class="logs-date-bar">
+            <label class="field logs-date-field">
+              <span>From Date &amp; Time</span>
+              <input id="fromDateInput" type="datetime-local" />
+            </label>
+
+            <label class="field logs-date-field">
+              <span>To Date &amp; Time</span>
+              <input id="toDateInput" type="datetime-local" />
+            </label>
+
+            <div class="logs-date-actions">
+              <button id="applyDateBtn" type="submit" class="btn btn-primary btn-sm">Apply Filter</button>
+              <button id="clearDateBtn" type="button" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+          </form>
+
+          <div class="filter-chips" aria-label="Quick date range presets">
+            <button type="button" class="filter-chip active" data-preset="all">All Time</button>
+            <button type="button" class="filter-chip" data-preset="today">Today</button>
+            <button type="button" class="filter-chip" data-preset="7d">Last 7 Days</button>
+            <button type="button" class="filter-chip" data-preset="30d">Last 30 Days</button>
+          </div>
+        </section>
+
+        <div id="chatTruncatedNote" class="info-note hidden" role="status">
+          Showing the first 1,000 messages in this range. Narrow the From/To date filter to inspect later messages.
+        </div>
+
+        <section class="card">
+          <div id="chatLoading" class="skeleton-table hidden" role="status" aria-label="Loading chat messages">
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+            <div class="skeleton-row"><div class="skeleton-bar"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar"></div><div class="skeleton-bar sm"></div><div class="skeleton-bar pill"></div></div>
+          </div>
+
+          <div id="chatEmpty" class="empty-state hidden">No chat messages found for this employee in the selected date range.</div>
+
+          <div id="chatHistoryList" class="logs-timeline hidden" aria-live="polite"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script src="./js/api.js"></script>
+  <script src="./js/ui.js"></script>
+  <script src="./js/chat-logs.js"></script>
+</body>
+</html>
