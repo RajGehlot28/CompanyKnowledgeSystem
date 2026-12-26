@@ -28,7 +28,7 @@ employee=$(sign_in employee)
 echo "ok: demo sign-in and Postgres"
 
 for try in $(seq 30); do
-  count=$(fetch "$base/api/documents" -H "Cookie: $admin" | grep -o '"document_id"' | wc -l)
+  count=$(fetch "$base/api/documents" -H "Cookie: $admin" | { grep -o '"document_id"' || true; } | wc -l)
   [ "$count" -ge 8 ] && break
   [ "$try" = 30 ] && fail "only $count of 8 demo documents are ready"
   sleep 5
