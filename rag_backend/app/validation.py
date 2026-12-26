@@ -2,16 +2,12 @@
 
 import hashlib
 import io
+import json
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 import zipfile
 
-import json
-
-from app.config import (
-    ALLOWED_EXTENSIONS,
-    RESERVED_DEPARTMENT_SLUGS,
-)
+from app.config import ALLOWED_EXTENSIONS, RESERVED_DEPARTMENT_SLUGS
 from app.exceptions import ValidationError
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
@@ -117,7 +113,7 @@ def validate_department(department: str | None) -> str:
     if (
         not normalized
         or not _DEPT_SLUG_RE.match(normalized)
-        or normalized in (RESERVED_DEPARTMENT_SLUGS - {"executive"})
+        or normalized in RESERVED_DEPARTMENT_SLUGS
     ):
         raise ValidationError(
             f"Invalid department '{normalized}'. Use 2-31 lowercase letters, numbers, or '_'."
@@ -145,6 +141,15 @@ def parse_allowed_roles_input(raw_value: str | list[str] | None) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
 
 
+def _is_department_tag(tag: str) -> bool:
+    """True for tags naming an employee department, as opposed to a reserved word."""
+    return (
+        bool(_DEPT_SLUG_RE.match(tag))
+        and tag not in RESERVED_DEPARTMENT_SLUGS
+        and tag != "executive"
+    )
+
+
 def normalize_allowed_roles(raw_roles: str | list[str] | None) -> list[str]:
     """Validate ACL tags and ensure 'admin' is always included."""
     items = parse_allowed_roles_input(raw_roles)
@@ -153,10 +158,7 @@ def normalize_allowed_roles(raw_roles: str | list[str] | None) -> list[str]:
         tag = item.strip().lower()
         if not tag:
             continue
-        if tag in {"admin", "all"}:
-            cleaned.add(tag)
-            continue
-        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+        if tag not in {"admin", "all"} and not _is_department_tag(tag):
             raise ValidationError(f"Invalid ACL role '{tag}'.")
         cleaned.add(tag)
     return sorted(cleaned)
@@ -174,10 +176,7 @@ def validate_caller_match_roles(role: str, raw_roles: str | list[str] | None) ->
         tag = item.strip().lower()
         if tag == "admin":
             raise ValidationError("Non-admin callers cannot request admin ACL access.")
-        if tag == "all":
-            cleaned.add("all")
-            continue
-        if not _DEPT_SLUG_RE.match(tag) or tag in RESERVED_DEPARTMENT_SLUGS or tag == "executive":
+        if tag != "all" and not _is_department_tag(tag):
             raise ValidationError(f"Invalid access tag '{tag}'.")
         cleaned.add(tag)
     if not cleaned:
@@ -199,7 +198,7 @@ def resolve_allowed_roles(
     access_level: str,
     raw_allowed_roles: str | list[str] | None = None,
 ) -> tuple[str, list[str]]:
-    """Resolve explicit allowed_roles or fall back to legacy V1 access_level."""
+    """Resolve explicit allowed_roles or fall back to the older access_level field."""
     if raw_allowed_roles is not None and parse_allowed_roles_input(raw_allowed_roles):
         normalized_roles = normalize_allowed_roles(raw_allowed_roles)
         return derive_access_level(normalized_roles), normalized_roles

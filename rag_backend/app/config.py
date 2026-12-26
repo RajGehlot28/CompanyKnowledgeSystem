@@ -13,13 +13,11 @@ VALID_ROLES: FrozenSet[str] = frozenset({"admin", "user"})
 EMPLOYEE_DEPARTMENTS: FrozenSet[str] = frozenset(
     {"hr", "sales", "legal", "finance", "engineering", "marketing", "operations"}
 )
-VALID_DEPARTMENTS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"executive"}
-VALID_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"admin", "all"}
-EMPLOYEE_ACL_TAGS: FrozenSet[str] = EMPLOYEE_DEPARTMENTS | {"all"}
 RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
     {"admin", "all", "general", "user", "public", "internal", "confidential", "system", "none"}
 )
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
+COMPANY_NAME = "Acme Cloud Technologies"
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "I couldn't find any relevant information in the documents you have access to."
 )
@@ -97,7 +95,7 @@ class Settings:
     llm_timeout_seconds: int = 30
     eval_judge_model: str = "gemini-3.5-flash-lite"
 
-    # Ingestion & retrieval parameters (V3 semantic chunking, hybrid RRF, reranking, decomposition)
+    # Ingestion and retrieval
     chunk_size: int = 1000
     chunk_overlap: int = 150
     min_chunk_size: int = 250
@@ -105,6 +103,9 @@ class Settings:
     top_k: int = 5
     candidate_k: int = 15
     rerank_top_k: int = 5
+    # Best search hits per query that are kept even when the reranker scores them low
+    rerank_keep_fused: int = 2
+    max_context_chars: int = 24000
     use_hybrid_search: bool = True
     reranker_provider: str = "cross_encoder"  # cross_encoder | none
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -114,6 +115,13 @@ class Settings:
     min_similarity_score: float = 0.25
     max_file_size_mb: int = 10
     max_files_per_upload: int = 10
+
+    # Tracing (disabled unless both Langfuse keys are set)
+    langfuse_enabled: bool = False
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+    capture_rag_context: bool = False
 
     # Secret values registered for log redaction
     _secrets: tuple[str, ...] = field(default=(), repr=False)
@@ -158,6 +166,16 @@ def load_settings() -> Settings:
     ).strip()
     internal_api_key = os.getenv("INTERNAL_API_KEY", "").strip()
     qdrant_api_key = os.getenv("QDRANT_API_KEY", "").strip()
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+    langfuse_base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").strip().rstrip("/")
+    langfuse_enabled = _get_bool(
+        "LANGFUSE_ENABLED",
+        bool(langfuse_public_key and langfuse_secret_key),
+    )
+    # Traces would contain document text, so never allow this outside development
+    capture_rag_context = _get_bool("CAPTURE_RAG_CONTEXT", False) and app_env == "development"
 
     embedding_provider = os.getenv("EMBEDDING_PROVIDER", "sentence_transformers").strip().lower()
     default_dim = 384 if embedding_provider == "sentence_transformers" else 1536
@@ -168,11 +186,13 @@ def load_settings() -> Settings:
     )
 
     secrets = tuple(
-        s for s in (internal_api_key, qdrant_api_key, llm_api_key, embedding_api_key) if s
+        s
+        for s in (internal_api_key, qdrant_api_key, llm_api_key, embedding_api_key, langfuse_secret_key)
+        if s
     )
 
     settings = Settings(
-        app_env=os.getenv("APP_ENV", "development").strip().lower(),
+        app_env=app_env,
         host=os.getenv("RAG_HOST", "127.0.0.1").strip(),
         port=_get_int("RAG_PORT", 8000, minimum=1),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
@@ -205,6 +225,8 @@ def load_settings() -> Settings:
         top_k=_get_int("TOP_K", 5, minimum=1),
         candidate_k=_get_int("CANDIDATE_K", 15, minimum=1),
         rerank_top_k=_get_int("RERANK_TOP_K", 5, minimum=1),
+        rerank_keep_fused=_get_int("RERANK_KEEP_FUSED", 2, minimum=0),
+        max_context_chars=_get_int("MAX_CONTEXT_CHARS", 24000, minimum=1000),
         use_hybrid_search=_get_bool("USE_HYBRID_SEARCH", True),
         reranker_provider=os.getenv("RERANKER_PROVIDER", "cross_encoder").strip().lower(),
         reranker_model=os.getenv(
@@ -216,6 +238,11 @@ def load_settings() -> Settings:
         min_similarity_score=_get_float("MIN_SIMILARITY_SCORE", 0.25, minimum=0.0, maximum=1.0),
         max_file_size_mb=_get_int("MAX_FILE_SIZE_MB", 10, minimum=1),
         max_files_per_upload=_get_int("MAX_FILES_PER_UPLOAD", 10, minimum=1),
+        langfuse_enabled=langfuse_enabled,
+        langfuse_public_key=langfuse_public_key,
+        langfuse_secret_key=langfuse_secret_key,
+        langfuse_base_url=langfuse_base_url,
+        capture_rag_context=capture_rag_context,
         _secrets=secrets,
     )
     settings.validate()

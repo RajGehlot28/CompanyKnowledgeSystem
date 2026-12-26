@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  LANGFUSE_ENABLED: "false"
+  QDRANT_LOCAL_PATH: /tmp/qdrant
+  HF_HOME: /tmp/huggingface
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            command: python -m pytest -q tests
+          - name: golden set
+            command: python eval/golden_check.py --json golden.json
+    name: python ${{ matrix.name }}
+    defaults:
+      run:
+        working-directory: rag_backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: rag_backend/requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/huggingface
+          key: hf-minilm-v1
+      # The CPU build of torch avoids several GB of CUDA packages
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - run: ${{ matrix.command }}
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: node_backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: node_backend/package-lock.json
+      - run: npm ci
+      - run: npm test

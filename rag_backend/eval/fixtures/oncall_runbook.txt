@@ -1,0 +1,10 @@
+Acme Cloud Technologies - On-call Runbook
+Document code: FIX-RUN-05 | Owner: VP Engineering | Fictional sample data
+
+This runbook tells the on-call engineer what to do when production breaks.
+
+1. ESCALATION
+The on-call engineer pages the secondary after 10 minutes without progress and the VP Engineering after 35 minutes.
+
+2. ROLLBACK
+Roll back the last deployment first, then investigate. Rollbacks do not need approval.

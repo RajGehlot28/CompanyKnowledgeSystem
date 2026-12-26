@@ -1,0 +1,20 @@
+Acme Cloud Technologies - Spending and Approval Policy
+Document code: FIX-APR-02 | Fictional sample data
+
+This policy explains who may approve company spending. It applies to every employee of Acme Cloud Technologies.
+
+1. PURCHASE ORDER APPROVAL
+PO value                Approver
+Up to $4,000            Direct manager
+$4,001 to $40,000       Department director
+$40,001 to $90,000      VP of Finance
+Above $90,000           CFO and CEO
+
+2. CORPORATE CARD LIMITS
+Cardholder level        Monthly limit
+Manager                 $9,000
+Director                $22,000
+VP                      $44,000
+
+3. CONTRACT SIGNATURE
+The VP of Sales may sign customer contracts up to $60,000 on standard paper. Anything above that goes to the General Counsel.

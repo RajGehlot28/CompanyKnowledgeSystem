@@ -1,4 +1,4 @@
-"""Golden dataset evaluation, LLM-as-a-judge, human remarking, and metrics calculation."""
+"""Golden dataset evaluation: LLM grading, human review scores and run metrics."""
 
 from datetime import datetime, timezone
 import json
@@ -9,7 +9,7 @@ from typing import Any
 
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
 from app.exceptions import NotFoundError, ValidationError
-from app.llm_service import LLMProvider, LLMResult
+from app.llm_service import LLMProvider, LLMResult, generate_with_usage
 from app.logger import get_logger
 from app.rag_pipeline import RAGPipeline
 
@@ -19,7 +19,7 @@ _EVAL_DIR = Path(__file__).resolve().parent.parent / "eval"
 DEFAULT_DATASET_PATH = _EVAL_DIR / "golden_dataset.json"
 DEFAULT_RESULTS_DIR = _EVAL_DIR / "results"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-_VALID_SCORES = {0, 0.0, 0.5, 1, 1.0}
+_VALID_SCORES = {0.0, 0.5, 1.0}
 
 JUDGE_SYSTEM_PROMPT = """You are an impartial, strict grading judge for an Enterprise RAG evaluation benchmark.
 
@@ -61,6 +61,9 @@ def _parse_judge_json(raw: str) -> tuple[float, str]:
         except json.JSONDecodeError as exc:
             raise ValidationError("LLM judge returned invalid JSON.") from exc
 
+    if not isinstance(parsed, dict):
+        raise ValidationError("LLM judge did not return a JSON object.")
+
     raw_score = parsed.get("score")
     try:
         score = float(raw_score)
@@ -68,7 +71,7 @@ def _parse_judge_json(raw: str) -> tuple[float, str]:
         raise ValidationError("LLM judge returned a non-numeric score.") from exc
 
     if score not in _VALID_SCORES:
-        # Snap safely to nearest valid bucket only if close
+        # Judges sometimes answer 0.8 or 0.3; round to the nearest allowed score
         if score >= 0.75:
             score = 1.0
         elif score >= 0.25:
@@ -122,8 +125,26 @@ def _to_millions(tokens: int) -> float:
     return round(max(0, int(tokens)) / 1_000_000.0, 6)
 
 
+def _new_type_bucket() -> dict[str, Any]:
+    return {
+        "total": 0,
+        "evaluated": 0,
+        "llm_binary_pass": 0,
+        "human_scored": 0,
+        "human_binary_pass": 0,
+        "effective_binary_pass": 0,
+        "effective_weighted_sum": 0.0,
+        "rag_tokens_sum": 0,
+        "avg_rag_tokens": 0.0,
+        "rag_tokens_m_sum": 0.0,
+        "llm_strict_pct": None,
+        "human_strict_pct": None,
+        "effective_strict_pct": None,
+    }
+
+
 def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Compute strict binary, weighted 0/0.5/1, agreement, ACL, token, and latency summaries."""
+    """Aggregate accuracy, ACL leak, retrieval, token and latency metrics for a run."""
     total_items = len(dataset)
     evaluated = [results_by_id[item["id"]] for item in dataset if item["id"] in results_by_id]
     evaluated_count = len(evaluated)
@@ -161,44 +182,13 @@ def compute_summary(dataset: list[dict[str, Any]], results_by_id: dict[str, dict
     unans_total = 0
     unans_passed = 0
 
-    by_type: dict[str, dict[str, Any]] = {}
-    for qtype in ("single", "compound", "blocked", "unanswerable"):
-        by_type[qtype] = {
-            "total": 0,
-            "evaluated": 0,
-            "llm_binary_pass": 0,
-            "human_scored": 0,
-            "human_binary_pass": 0,
-            "effective_binary_pass": 0,
-            "effective_weighted_sum": 0.0,
-            "rag_tokens_sum": 0,
-            "avg_rag_tokens": 0.0,
-            "rag_tokens_m_sum": 0.0,
-            "llm_strict_pct": None,
-            "human_strict_pct": None,
-            "effective_strict_pct": None,
-        }
+    by_type = {
+        qtype: _new_type_bucket() for qtype in ("single", "compound", "blocked", "unanswerable")
+    }
 
     for item in dataset:
         qtype = item.get("query_type", "single")
-        bucket = by_type.setdefault(
-            qtype,
-            {
-                "total": 0,
-                "evaluated": 0,
-                "llm_binary_pass": 0,
-                "human_scored": 0,
-                "human_binary_pass": 0,
-                "effective_binary_pass": 0,
-                "effective_weighted_sum": 0.0,
-                "rag_tokens_sum": 0,
-                "avg_rag_tokens": 0.0,
-                "rag_tokens_m_sum": 0.0,
-                "llm_strict_pct": None,
-                "human_strict_pct": None,
-                "effective_strict_pct": None,
-            },
-        )
+        bucket = by_type.setdefault(qtype, _new_type_bucket())
         bucket["total"] += 1
 
         res = results_by_id.get(item["id"])
@@ -392,7 +382,7 @@ class EvalService:
         judge_llm: LLMProvider,
         item: dict[str, Any],
         actual_answer: str,
-    ) -> tuple[float, str, int, int, int]:
+    ) -> tuple[float, str, LLMResult]:
         user_prompt = (
             f"Question Type: {item.get('query_type')}\n"
             f"Partial Answerable: {bool(item.get('partial_answerable'))}\n"
@@ -404,21 +394,9 @@ class EvalService:
             "Return JSON only:"
         )
 
-        generate_with_usage = getattr(judge_llm, "generate_with_usage", None)
-        if callable(generate_with_usage):
-            llm_res: LLMResult = await generate_with_usage(JUDGE_SYSTEM_PROMPT, user_prompt)
-            raw_reply = llm_res.content
-            judge_prompt_tokens = llm_res.prompt_tokens
-            judge_completion_tokens = llm_res.completion_tokens
-            judge_tokens = llm_res.total_tokens
-        else:
-            raw_reply = await judge_llm.generate(JUDGE_SYSTEM_PROMPT, user_prompt)
-            judge_prompt_tokens = 0
-            judge_completion_tokens = 0
-            judge_tokens = 0
-
-        score, reason = _parse_judge_json(raw_reply)
-        return score, reason, judge_prompt_tokens, judge_completion_tokens, judge_tokens
+        reply = await generate_with_usage(judge_llm, JUDGE_SYSTEM_PROMPT, user_prompt)
+        score, reason = _parse_judge_json(reply.content)
+        return score, reason, reply
 
     async def run_item(
         self,
@@ -434,7 +412,6 @@ class EvalService:
         if item is None:
             raise NotFoundError(f"Golden dataset item '{item_id}' not found.")
 
-        # step-1: run stateless RAG pipeline with exact role & allowed_roles from dataset
         rag_metrics = await pipeline.ask_with_metrics(
             question=item["question"],
             role=item["role"],
@@ -442,7 +419,6 @@ class EvalService:
         )
         resp = rag_metrics.response
 
-        # step-2: compute deterministic retrieval & abstention indicators
         source_hit, mrr = _compute_retrieval_metrics(
             item.get("expected_sources", []),
             rag_metrics.retrieved_sources,
@@ -450,20 +426,13 @@ class EvalService:
         abstained = _is_abstained(resp.answer, resp.insufficient_context)
         acl_leaked = bool(item.get("query_type") == "blocked" and not abstained)
 
-        # step-3: grade answer with LLM-as-a-judge (separate token tracking in raw + millions)
-        (
-            llm_score,
-            llm_reason,
-            judge_prompt_tokens,
-            judge_completion_tokens,
-            judge_tokens,
-        ) = await self._grade_with_judge(
+        llm_score, llm_reason, judge_usage = await self._grade_with_judge(
             judge_llm=judge_llm,
             item=item,
             actual_answer=resp.answer,
         )
 
-        # Preserve any existing human remark if re-running a single item
+        # Re-running an item must not wipe the reviewer's score
         raw = self._load_raw_run(safe_id)
         previous = raw.get("items", {}).get(item_id, {})
 
@@ -487,10 +456,10 @@ class EvalService:
             "llm_calls": rag_metrics.llm_calls,
             "latency_ms": rag_metrics.latency_ms,
             "judge_model": getattr(judge_llm, "model_name", "judge"),
-            "judge_prompt_tokens": judge_prompt_tokens,
-            "judge_completion_tokens": judge_completion_tokens,
-            "judge_total_tokens": judge_tokens,
-            "judge_total_tokens_m": _to_millions(judge_tokens),
+            "judge_prompt_tokens": judge_usage.prompt_tokens,
+            "judge_completion_tokens": judge_usage.completion_tokens,
+            "judge_total_tokens": judge_usage.total_tokens,
+            "judge_total_tokens_m": _to_millions(judge_usage.total_tokens),
             "llm_score": llm_score,
             "llm_binary": 1 if llm_score == 1.0 else 0,
             "llm_reason": llm_reason,

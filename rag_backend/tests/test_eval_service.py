@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.config import INSUFFICIENT_CONTEXT_MESSAGE
-from app.eval_service import EvalService, sanitize_run_id
+from app.eval_service import EvalService, _parse_judge_json, sanitize_run_id
 from app.exceptions import ValidationError
 from app.ingestion_service import IngestionService
 from app.llm_service import LLMResult
@@ -149,3 +149,8 @@ def test_eval_service_run_remark_and_summary_metrics(tmp_path, test_settings, fa
             await store.close()
 
     asyncio.run(scenario())
+
+
+def test_judge_reply_must_be_a_json_object():
+    with pytest.raises(ValidationError):
+        _parse_judge_json("[1]")

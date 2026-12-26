@@ -1,4 +1,4 @@
-"""Document ingestion pipeline with ACL metadata: validate -> dedup -> extract -> chunk -> embed -> store."""
+"""Document ingestion: validate, extract, chunk, embed and store uploaded files."""
 
 from datetime import datetime, timezone
 import uuid
@@ -56,7 +56,6 @@ class IngestionService:
         allowed_roles: str | list[str] | None = None,
     ) -> DocumentInfo:
         """Ingest one uploaded file with ACL metadata and return stored info."""
-        # step-1: validate filename, extension, size, signature, and ACL metadata
         safe_name, extension, content_hash = validate_upload(
             raw_filename=raw_filename,
             data=data,
@@ -68,17 +67,15 @@ class IngestionService:
             raw_allowed_roles=allowed_roles,
         )
 
-        # step-2: reject accidental duplicate uploads using SHA-256 content hash
         existing_name = await self.vector_store.find_by_content_hash(content_hash)
         if existing_name is not None:
             raise DuplicateDocumentError(
                 f"Duplicate document: content already uploaded as '{existing_name}'."
             )
 
-        # step-3: extract text in memory (never write or execute untrusted uploads)
+        # Uploads are untrusted, so extraction works in memory and never writes to disk
         sections = extract_text(data, extension)
 
-        # step-4: semantically chunk extracted sections with min/max size guards
         chunks = chunk_sections(
             sections=sections,
             chunk_size=self.settings.chunk_size,
@@ -90,11 +87,8 @@ class IngestionService:
         if not chunks:
             raise AppError("Document produced no usable text chunks.", status_code=422)
 
-        # step-5: generate vector embeddings for all chunks
-        texts = [chunk.text for chunk in chunks]
-        embeddings = self.embedding_provider.embed_texts(texts)
+        embeddings = self.embedding_provider.embed_texts([chunk.text for chunk in chunks])
 
-        # step-6: store chunk vectors and ACL metadata in Qdrant
         metadata = DocumentMetadata(
             document_id=str(uuid.uuid4()),
             filename=safe_name,

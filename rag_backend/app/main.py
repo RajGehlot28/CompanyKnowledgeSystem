@@ -1,4 +1,4 @@
-"""FastAPI application entry point for the Enterprise Knowledge RAG backend (V4)."""
+"""FastAPI entry point for the RAG backend."""
 
 from contextlib import asynccontextmanager
 
@@ -13,6 +13,7 @@ from app.exceptions import AppError, NotFoundError, ValidationError
 from app.ingestion_service import IngestionService, metadata_to_schema
 from app.llm_service import LLMProvider, create_llm_provider
 from app.logger import configure_logging, get_logger
+from app.observability import ObservabilityManager
 from app.qdrant_store import QdrantStore
 from app.rag_pipeline import RAGPipeline
 from app.reranker import Reranker, create_reranker
@@ -42,11 +43,13 @@ def create_app(
     judge_llm_provider: LLMProvider | None = None,
     eval_service: EvalService | None = None,
     reranker: Reranker | None = None,
+    observability: ObservabilityManager | None = None,
 ) -> FastAPI:
-    """Create and wire the FastAPI app (injectable dependencies for tests)."""
+    """Create the FastAPI app. Tests can pass in fakes for any dependency."""
     active_settings = settings or load_settings()
     configure_logging(level=active_settings.log_level, secrets=active_settings._secrets)
 
+    active_observability = observability or ObservabilityManager.from_settings(active_settings)
     active_embeddings = embedding_provider or create_embedding_provider(active_settings)
     active_store = vector_store or QdrantStore.from_settings(active_settings)
     active_reranker = reranker if reranker is not None else create_reranker(active_settings)
@@ -78,7 +81,23 @@ def create_app(
         candidate_k=active_settings.candidate_k,
         reranker=active_reranker,
         rerank_top_k=active_settings.rerank_top_k,
+        rerank_keep_fused=active_settings.rerank_keep_fused,
+        observability=active_observability,
     )
+
+    def _build_pipeline() -> RAGPipeline:
+        return RAGPipeline(
+            retriever=retriever,
+            llm_provider=_get_llm(),
+            enable_query_decomposition=active_settings.enable_query_decomposition,
+            max_sub_questions=active_settings.max_sub_questions,
+            observability=active_observability,
+            model_name=active_settings.llm_model,
+            provider_name=active_settings.llm_provider,
+            capture_rag_context=active_settings.capture_rag_context,
+            max_context_chars=active_settings.max_context_chars,
+        )
+
     ingestion_service = IngestionService(
         settings=active_settings,
         embedding_provider=active_embeddings,
@@ -94,11 +113,13 @@ def create_app(
         except Exception as exc:
             logger.warning("Qdrant not ready at startup: %s", exc)
         yield
+        active_observability.flush()
+        active_observability.shutdown()
         await active_store.close()
 
     app = FastAPI(
         title="Enterprise Knowledge Intelligence Platform - RAG API",
-        version="4.0.0",
+        version="5.0.0",
         lifespan=lifespan,
     )
 
@@ -203,6 +224,7 @@ def create_app(
     @app.post("/ask", response_model=AskResponse)
     async def ask_question(
         request: AskRequest,
+        http_request: Request,
         caller: CallerContext = Depends(get_caller_context),
     ) -> AskResponse:
         if request.role != caller.role:
@@ -218,18 +240,17 @@ def create_app(
                 raise ValidationError("Allowed roles mismatch between header and body.")
             match_roles = body_roles
 
-        pipeline = RAGPipeline(
-            retriever=retriever,
-            llm_provider=_get_llm(),
-            enable_query_decomposition=active_settings.enable_query_decomposition,
-            max_sub_questions=active_settings.max_sub_questions,
-        )
+        pipeline = _build_pipeline()
+        raw_session_id = (http_request.headers.get("X-Conversation-Id") or "").strip()[:100] or None
+        raw_user_id = (http_request.headers.get("X-User-Id") or "").strip()[:64] or None
         history_payload = [msg.model_dump() for msg in request.history]
         return await pipeline.ask(
             question=cleaned,
             role=caller.role,
             match_roles=match_roles,
             history=history_payload,
+            session_id=raw_session_id,
+            user_id=raw_user_id,
         )
 
     @app.get("/eval/runs")
@@ -249,12 +270,7 @@ def create_app(
         request: EvalRunItemRequest,
         _: Role = Depends(get_admin_role),
     ):
-        pipeline = RAGPipeline(
-            retriever=retriever,
-            llm_provider=_get_llm(),
-            enable_query_decomposition=active_settings.enable_query_decomposition,
-            max_sub_questions=active_settings.max_sub_questions,
-        )
+        pipeline = _build_pipeline()
         return await active_eval_service.run_item(
             run_id=run_id,
             item_id=request.item_id,

@@ -4,7 +4,8 @@ import logging
 
 import pytest
 
-from app.exceptions import ValidationError
+from app.auth import verify_internal_api_key
+from app.exceptions import UnauthorizedError, ValidationError
 from app.logger import SecretRedactingFilter
 from app.validation import (
     normalize_allowed_roles,
@@ -87,3 +88,8 @@ def test_logger_redacts_secret_values():
     assert secret not in rendered
     assert "abc123def" not in rendered
     assert "[REDACTED]" in rendered
+
+
+def test_internal_key_with_non_ascii_characters_is_rejected():
+    with pytest.raises(UnauthorizedError):
+        verify_internal_api_key("expected-key", "cl\u00e9")

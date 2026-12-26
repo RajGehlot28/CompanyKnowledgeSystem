@@ -842,7 +842,7 @@ editUserForm.addEventListener("submit", async (event) => {
   }
 });
 
-// Add Department handler (immediately refreshes Upload & ACL checkboxes too!)
+// Adding a department also refreshes the upload and ACL checkboxes
 addDeptForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearBanner(deptsError);
@@ -1049,7 +1049,6 @@ async function bootstrap() {
       switchTab(requestedTab);
     }
     setHidden(adminShell, false);
-    // Load cached sections instantaneously in parallel; only cold misses hit Render Postgres
     await Promise.all([loadDepartments(), loadDocuments(), loadUsers()]);
   } catch {
     window.location.replace("./admin.html");
