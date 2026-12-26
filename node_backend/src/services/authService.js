@@ -1,6 +1,8 @@
 "use strict";
 
+const logger = require("../logger");
 const {
+  DUMMY_HASH,
   hashPassword,
   verifyPassword,
   generateSessionToken,
@@ -99,9 +101,11 @@ function formatUser(user) {
 }
 
 class AuthService {
-  constructor(database, sessionTtlMs) {
+  constructor(database, { sessionTtlMs, loginMaxAttempts, loginLockMs }) {
     this.database = database;
     this.sessionTtlMs = sessionTtlMs;
+    this.loginMaxAttempts = loginMaxAttempts;
+    this.loginLockMs = loginLockMs;
   }
 
   async _issueSession(user) {
@@ -153,21 +157,29 @@ class AuthService {
     return this._issueSession(user);
   }
 
+  /**
+   * Returns null for an unknown email, a wrong password and a locked account
+   * alike. The caller must not try to tell them apart.
+   */
   async login(rawEmail, password, portal = null) {
     const email = normalizeEmail(rawEmail);
     if (!email || typeof password !== "string" || password.length === 0) {
       return null;
     }
 
-    const user = await this.database.findUserByEmail(email);
-    if (!user) {
+    const user = await this.database.claimLoginAttempt(
+      email,
+      this.loginMaxAttempts,
+      this.loginLockMs
+    );
+    const valid = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
+    if (!user || !valid) {
+      if (user && user.failed_login_attempts >= this.loginMaxAttempts) {
+        logger.warn(`Locked user ${user.id} after ${user.failed_login_attempts} failed logins.`);
+      }
       return null;
     }
-
-    const valid = verifyPassword(password, user.password_hash);
-    if (!valid) {
-      return null;
-    }
+    await this.database.resetLoginAttempts(user.id);
 
     if (portal === "admin" && user.role !== "admin") {
       throw new AuthError("This login page is for administrators only.", 403);

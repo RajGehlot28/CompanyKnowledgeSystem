@@ -10,6 +10,9 @@ function hashPassword(password) {
   return `${salt}:${derived}`;
 }
 
+// Checked when there is no real hash, so unknown emails take as long as known ones
+const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString("hex"));
+
 function verifyPassword(password, storedHash) {
   if (typeof password !== "string" || typeof storedHash !== "string") {
     return false;
@@ -39,6 +42,7 @@ function hashSessionToken(token) {
 }
 
 module.exports = {
+  DUMMY_HASH,
   hashPassword,
   verifyPassword,
   generateSessionToken,

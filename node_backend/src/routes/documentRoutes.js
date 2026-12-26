@@ -3,6 +3,7 @@
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
+const { createUserLimiter } = require("../middleware/rateLimits");
 const { DEPT_SLUG_RE, RESERVED_DEPARTMENTS } = require("../services/authService");
 
 const ALLOWED_EXTENSIONS = new Set([".pdf", ".docx", ".txt"]);
@@ -86,6 +87,12 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
     },
   });
 
+  const uploadLimiter = createUserLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: config.uploadsPerHour,
+    message: "You've reached the hourly upload limit. Please try again later.",
+  });
+
   router.get("/", requireAuth, async (req, res, next) => {
     try {
       const context = await authService.getAuthoritativeContext(req.user.id);
@@ -104,6 +111,7 @@ function createDocumentRouter({ authService, database, ragClient, config, requir
     "/",
     requireAuth,
     requireRole(["admin"]),
+    uploadLimiter,
     upload.array("files", config.maxFilesPerUpload),
     async (req, res, next) => {
       try {
