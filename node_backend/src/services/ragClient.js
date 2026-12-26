@@ -66,7 +66,7 @@ class RagClient {
     }
   }
 
-  async askQuestion(question, role, allowedRoles = null, history = []) {
+  async askQuestion(question, role, allowedRoles = null, history = [], traceMeta = null) {
     const payload = { question, role };
     if (Array.isArray(allowedRoles) && allowedRoles.length > 0) {
       payload.allowed_roles = allowedRoles;
@@ -74,9 +74,16 @@ class RagClient {
     if (Array.isArray(history) && history.length > 0) {
       payload.history = history;
     }
+    const extraHeaders = { "Content-Type": "application/json" };
+    if (traceMeta && traceMeta.conversationId) {
+      extraHeaders["X-Conversation-Id"] = String(traceMeta.conversationId);
+    }
+    if (traceMeta && traceMeta.userId) {
+      extraHeaders["X-User-Id"] = String(traceMeta.userId);
+    }
     return this._request("/ask", {
       method: "POST",
-      headers: this._headers(role, allowedRoles, { "Content-Type": "application/json" }),
+      headers: this._headers(role, allowedRoles, extraHeaders),
       body: JSON.stringify(payload),
     });
   }

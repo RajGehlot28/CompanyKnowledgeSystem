@@ -50,6 +50,10 @@ services:
       ENABLE_QUERY_DECOMPOSITION: ${ENABLE_QUERY_DECOMPOSITION:-true}
       MAX_SUB_QUESTIONS: ${MAX_SUB_QUESTIONS:-5}
       MIN_SIMILARITY_SCORE: ${MIN_SIMILARITY_SCORE:-0.25}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
     depends_on:
       qdrant:
         condition: service_healthy

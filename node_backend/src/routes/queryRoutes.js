@@ -82,12 +82,13 @@ function createQueryRouter({ authService, database, ragClient, config, requireAu
         }
       }
 
-      // step-3: forward question + short-term window + verified ACL tags to stateless Python RAG
+      // step-3: forward question + short-term window + verified ACL tags + session trace IDs
       const result = await ragClient.askQuestion(
         question,
         context.role,
         context.allowed_roles,
-        history
+        history,
+        { conversationId, userId: String(req.user.id) }
       );
 
       // step-4: archive both Q and A rows permanently (parent_id links assistant -> exact user row)

@@ -450,8 +450,8 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     ]);
 
     const fakeRagClient = {
-      async askQuestion(question, role, allowedRoles, history = []) {
-        ragCalls.push({ action: "ask", question, role, allowedRoles, history });
+      async askQuestion(question, role, allowedRoles, history = [], traceMeta = null) {
+        ragCalls.push({ action: "ask", question, role, allowedRoles, history, traceMeta });
         return { answer: `Answer for ${role}: ${question}`, citations: [], insufficient_context: false, role };
       },
       async listDocuments(role, allowedRoles) {
@@ -947,7 +947,7 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
     assert.equal(firstAssistant.role, "assistant");
     assert.equal(firstAssistant.parent_id, firstUser.id);
 
-    // Turn 7 forwards strictly last 10 messages (5 Q&A pairs: Q2..Q6), NOT Q1
+    // Turn 7 forwards strictly last 10 messages (5 Q&A pairs: Q2..Q6), NOT Q1, plus V5 traceMeta
     const turn7 = await request(server, {
       method: "POST",
       path: "/api/ask",
@@ -955,10 +955,12 @@ describe("Node V2 email auth, ACL, user management, and dashboard routes", () =>
       body: { question: "Q7", conversation_id: convId },
     });
     assert.equal(turn7.status, 200);
-    const sentHistory = ragCalls[ragCalls.length - 1].history;
+    const lastAsk = ragCalls[ragCalls.length - 1];
+    const sentHistory = lastAsk.history;
     assert.equal(sentHistory.length, 10);
     assert.equal(sentHistory[0].content, "Q2");
     assert.equal(sentHistory[sentHistory.length - 2].content, "Q6");
+    assert.deepEqual(lastAsk.traceMeta, { conversationId: convId, userId: "2" });
 
     // Cross-user isolation: HR cannot reuse Sales's conversation_id
     const crossUser = await request(server, {

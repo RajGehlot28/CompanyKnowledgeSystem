@@ -5,6 +5,7 @@ import math
 import re
 
 from app.embedding_service import EmbeddingProvider
+from app.observability import ObservabilityManager, set_span_attributes
 from app.qdrant_store import QdrantStore, SearchHit
 from app.reranker import Reranker
 
@@ -97,6 +98,7 @@ class VectorRetriever:
         candidate_k: int = 15,
         reranker: Reranker | None = None,
         rerank_top_k: int = 5,
+        observability: ObservabilityManager | None = None,
     ) -> None:
         self.embedding_provider = embedding_provider
         self.vector_store = vector_store
@@ -106,66 +108,143 @@ class VectorRetriever:
         self.candidate_k = max(candidate_k, top_k)
         self.reranker = reranker
         self.rerank_top_k = rerank_top_k
+        self.observability = observability or ObservabilityManager.disabled()
 
     async def retrieve(
         self,
         question: str,
         role: str,
         match_roles: list[str] | None = None,
+        pre_rerank_out: list[SearchHit] | None = None,
     ) -> list[SearchHit]:
         """Return authorized, optionally hybrid-fused and reranked chunks."""
-        # step-1: embed query and run ACL pre-filtered dense vector search
-        query_vector = self.embedding_provider.embed_query(question)
-        dense_limit = self.candidate_k if (self.use_hybrid_search or self.reranker) else self.top_k
-        dense_hits = await self.vector_store.search(
-            query_vector=query_vector,
-            top_k=dense_limit,
-            role=role,
-            match_roles=match_roles,
-        )
+        mode = "hybrid_rrf" if self.use_hybrid_search else "dense"
+        with self.observability.start_span(
+            "rag.retrieve",
+            {
+                "retrieval.mode": mode,
+                "retrieval.role": role,
+                "retrieval.acl_roles": match_roles or ([role] if role == "admin" else []),
+                "input.value": question,
+            },
+            observation_type="span",
+        ) as span:
+            # step-1: embed query and run ACL pre-filtered dense vector search
+            query_vector = self.embedding_provider.embed_query(question)
+            dense_limit = self.candidate_k if (self.use_hybrid_search or self.reranker) else self.top_k
+            dense_hits = await self.vector_store.search(
+                query_vector=query_vector,
+                top_k=dense_limit,
+                role=role,
+                match_roles=match_roles,
+            )
 
-        # V2 pure-vector mode (also used when hybrid search is disabled)
-        if not self.use_hybrid_search:
-            filtered = [hit for hit in dense_hits if hit.score >= self.min_similarity_score]
-            if self.reranker is not None:
-                return self.reranker.rerank(question, filtered, top_k=self.rerank_top_k)
-            return filtered[: self.top_k]
+            # V2 pure-vector mode (also used when hybrid search is disabled)
+            if not self.use_hybrid_search:
+                filtered = [hit for hit in dense_hits if hit.score >= self.min_similarity_score]
+                if pre_rerank_out is not None:
+                    pre_rerank_out.extend(filtered)
+                if self.reranker is not None:
+                    with self.observability.start_span(
+                        "rag.rerank",
+                        {"rerank.candidates_in": len(filtered), "rerank.top_k": self.rerank_top_k},
+                    ) as rspan:
+                        reranked = self.reranker.rerank(question, filtered, top_k=self.rerank_top_k)
+                        set_span_attributes(
+                            rspan,
+                            {
+                                "rerank.returned_k": len(reranked),
+                                "rerank.top_score": reranked[0].score if reranked else 0.0,
+                            },
+                        )
+                    final_hits = reranked
+                else:
+                    final_hits = filtered[: self.top_k]
+                set_span_attributes(
+                    span,
+                    {
+                        "retrieval.dense_candidates": len(dense_hits),
+                        "retrieval.returned_chunks": len(final_hits),
+                        "retrieval.top_sources": [h.filename for h in final_hits],
+                    },
+                )
+                return final_hits
 
-        # step-2: run ACL pre-filtered BM25 keyword retrieval over authorized chunks only
-        authorized_chunks = await self.vector_store.scroll_chunks_for_roles(
-            role=role,
-            match_roles=match_roles,
-        )
-        bm25_results = _bm25_rank(question, authorized_chunks, top_k=self.candidate_k)
+            # step-2: run ACL pre-filtered BM25 keyword retrieval over authorized chunks only
+            authorized_chunks = await self.vector_store.scroll_chunks_for_roles(
+                role=role,
+                match_roles=match_roles,
+            )
+            bm25_results = _bm25_rank(question, authorized_chunks, top_k=self.candidate_k)
 
-        # Short-circuit completely unrelated queries so unanswerable/blocked stay 0 LLM calls
-        best_dense = dense_hits[0].score if dense_hits else 0.0
-        best_bm25_terms = max((matched for _, _, matched in bm25_results), default=0)
-        if best_dense < self.min_similarity_score and best_bm25_terms < 2:
-            return []
+            # Short-circuit completely unrelated queries so unanswerable/blocked stay 0 LLM calls
+            best_dense = dense_hits[0].score if dense_hits else 0.0
+            best_bm25_terms = max((matched for _, _, matched in bm25_results), default=0)
+            if best_dense < self.min_similarity_score and best_bm25_terms < 2:
+                set_span_attributes(
+                    span,
+                    {
+                        "retrieval.dense_candidates": len(dense_hits),
+                        "retrieval.bm25_hits": len(bm25_results),
+                        "retrieval.best_dense_score": round(best_dense, 4),
+                        "retrieval.short_circuited": True,
+                        "retrieval.returned_chunks": 0,
+                    },
+                )
+                return []
 
-        # step-3: Reciprocal Rank Fusion (RRF) combining dense and BM25 rankings
-        rrf_scores: dict[tuple[str, int], float] = {}
-        hit_by_key: dict[tuple[str, int], SearchHit] = {}
+            # step-3: Reciprocal Rank Fusion (RRF) combining dense and BM25 rankings
+            rrf_scores: dict[tuple[str, int], float] = {}
+            hit_by_key: dict[tuple[str, int], SearchHit] = {}
 
-        for rank, hit in enumerate(dense_hits, start=1):
-            key = _chunk_key(hit)
-            hit_by_key[key] = hit
-            rrf_scores[key] = rrf_scores.get(key, 0.0) + (1.0 / (_RRF_K + rank))
-
-        for rank, (hit, _, _) in enumerate(bm25_results, start=1):
-            key = _chunk_key(hit)
-            if key not in hit_by_key:
+            for rank, hit in enumerate(dense_hits, start=1):
+                key = _chunk_key(hit)
                 hit_by_key[key] = hit
-            rrf_scores[key] = rrf_scores.get(key, 0.0) + (1.0 / (_RRF_K + rank))
+                rrf_scores[key] = rrf_scores.get(key, 0.0) + (1.0 / (_RRF_K + rank))
 
-        if not rrf_scores:
-            return []
+            for rank, (hit, _, _) in enumerate(bm25_results, start=1):
+                key = _chunk_key(hit)
+                if key not in hit_by_key:
+                    hit_by_key[key] = hit
+                rrf_scores[key] = rrf_scores.get(key, 0.0) + (1.0 / (_RRF_K + rank))
 
-        fused_keys = sorted(rrf_scores.keys(), key=lambda k: rrf_scores[k], reverse=True)
-        candidates = [hit_by_key[key] for key in fused_keys[: self.candidate_k]]
+            if not rrf_scores:
+                set_span_attributes(span, {"retrieval.returned_chunks": 0})
+                return []
 
-        # step-4: rerank top candidates down to the tightest high-signal top_k (default 3)
-        if self.reranker is not None:
-            return self.reranker.rerank(question, candidates, top_k=self.rerank_top_k)
-        return candidates[: self.top_k]
+            fused_keys = sorted(rrf_scores.keys(), key=lambda k: rrf_scores[k], reverse=True)
+            candidates = [hit_by_key[key] for key in fused_keys[: self.candidate_k]]
+            if pre_rerank_out is not None:
+                pre_rerank_out.extend(candidates)
+
+            # step-4: rerank top candidates down to the tightest high-signal top_k
+            if self.reranker is not None:
+                with self.observability.start_span(
+                    "rag.rerank",
+                    {"rerank.candidates_in": len(candidates), "rerank.top_k": self.rerank_top_k},
+                ) as rspan:
+                    final_hits = self.reranker.rerank(question, candidates, top_k=self.rerank_top_k)
+                    set_span_attributes(
+                        rspan,
+                        {
+                            "rerank.returned_k": len(final_hits),
+                            "rerank.top_score": final_hits[0].score if final_hits else 0.0,
+                        },
+                    )
+            else:
+                final_hits = candidates[: self.top_k]
+
+            set_span_attributes(
+                span,
+                {
+                    "retrieval.dense_candidates": len(dense_hits),
+                    "retrieval.bm25_hits": len(bm25_results),
+                    "retrieval.fused_candidates": len(candidates),
+                    "retrieval.best_dense_score": round(best_dense, 4),
+                    "retrieval.short_circuited": False,
+                    "retrieval.returned_chunks": len(final_hits),
+                    "retrieval.top_sources": [h.filename for h in final_hits],
+                    "output.value": [f"{h.filename}:{h.score}" for h in final_hits],
+                },
+            )
+            return final_hits
