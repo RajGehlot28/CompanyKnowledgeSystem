@@ -9,6 +9,7 @@ from typing import Any
 from app.llm_service import LLMProvider, generate_with_usage
 from app.logger import get_logger
 from app.observability import ObservabilityManager, set_span_attributes
+from app.query_text import normalize_question, small_talk_kind
 
 logger = get_logger(__name__)
 
@@ -28,11 +29,11 @@ PLANNER_SYSTEM_PROMPT = """You are a query planner for an Enterprise RAG system.
 
 Split a compound user question into short, independent, keyword-focused search sub-questions (max 5).
 Rules:
-1. Keep exact entity names, numbers, departments, product names, acronyms, and policy codes that belong to each item.
+1. Keep exact entity names, numbers, departments, product names, acronyms, and policy codes that belong to each item. Keep job titles exactly as written: "VP", "VP of Finance" and "VP Engineering" are different roles.
 2. Fix obvious spelling mistakes and typos in ordinary words (for example "comapny" -> "company", "salery" -> "salary") so search and matching work cleanly.
 3. Do NOT add filler words (such as "calendar date", "information about", or repeating a shared year like "2026" on every sub-question unless that specific item requires it). Keep each sub-question short and focused on the core entity and attribute.
 4. Rewrite vague pronouns or shorthand into clear standalone terms for retrieval.
-5. Do NOT invent extra questions or answer the question.
+5. Do NOT invent extra questions or answer the question. Do NOT add the company name.
 6. If the question actually asks only one thing, return it as a 1-item array.
 7. Output ONLY valid JSON (no markdown fences):
 {"sub_questions": ["sub-question 1", "sub-question 2"]}"""
@@ -46,7 +47,8 @@ Using the Recent Conversation History and the Current User Question, do both tas
 Rules:
 - Fix obvious spelling mistakes and typos in ordinary words (for example "comapny" -> "company", "salery" -> "salary") so search and matching work cleanly.
 - If the current question starts a brand-new unrelated topic, IGNORE the old history and do NOT carry over unrelated entities.
-- Keep exact entity names, numbers, departments, product names, acronyms, and policy codes.
+- Keep exact entity names, numbers, departments, product names, acronyms, and policy codes. Keep job titles exactly as written: "VP", "VP of Finance" and "VP Engineering" are different roles.
+- If the current question already stands on its own, keep its wording. Do NOT add the company name.
 - Do NOT add filler words or answer the question.
 - Output ONLY valid JSON (no markdown fences):
 {"sub_questions": ["standalone query 1", "standalone query 2"]}"""
@@ -94,6 +96,21 @@ def _normalize_history(history: Sequence[Any] | None) -> list[tuple[str, str]]:
             raw_content = raw_content[: _MAX_HISTORY_MSG_CHARS - 3].rstrip() + "..."
         normalized.append((raw_role, raw_content))
     return normalized
+
+
+def _drop_small_talk(history: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Remove greetings and "who are you" turns together with the canned reply.
+
+    The canned reply names the company, and the planner copies that into the query.
+    """
+    kept: list[tuple[str, str]] = []
+    skip_reply = False
+    for role, content in history:
+        if role == "user":
+            skip_reply = small_talk_kind(content) is not None
+        if not skip_reply:
+            kept.append((role, content))
+    return kept
 
 
 def _format_history(history: list[tuple[str, str]]) -> str:
@@ -151,8 +168,8 @@ async def plan_query(
 ) -> QueryPlan:
     """Turn a question into search queries, using at most one LLM call."""
     obs = observability or ObservabilityManager.disabled()
-    cleaned = question.strip()
-    clean_history = _normalize_history(history)
+    cleaned = normalize_question(question)
+    clean_history = _drop_small_talk(_normalize_history(history))
 
     # Nothing to rewrite or split, so don't spend an LLM call
     if not clean_history and (not enabled or not is_likely_compound_query(cleaned)):

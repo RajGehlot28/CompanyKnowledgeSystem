@@ -17,6 +17,7 @@ RESERVED_DEPARTMENT_SLUGS: FrozenSet[str] = frozenset(
     {"admin", "all", "general", "user", "public", "internal", "confidential", "system", "none"}
 )
 ALLOWED_EXTENSIONS: FrozenSet[str] = frozenset({".pdf", ".docx", ".txt"})
+COMPANY_NAME = "Acme Cloud Technologies"
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "I couldn't find any relevant information in the documents you have access to."
 )
@@ -102,6 +103,9 @@ class Settings:
     top_k: int = 5
     candidate_k: int = 15
     rerank_top_k: int = 5
+    # Best search hits per query that are kept even when the reranker scores them low
+    rerank_keep_fused: int = 2
+    max_context_chars: int = 24000
     use_hybrid_search: bool = True
     reranker_provider: str = "cross_encoder"  # cross_encoder | none
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -221,6 +225,8 @@ def load_settings() -> Settings:
         top_k=_get_int("TOP_K", 5, minimum=1),
         candidate_k=_get_int("CANDIDATE_K", 15, minimum=1),
         rerank_top_k=_get_int("RERANK_TOP_K", 5, minimum=1),
+        rerank_keep_fused=_get_int("RERANK_KEEP_FUSED", 2, minimum=0),
+        max_context_chars=_get_int("MAX_CONTEXT_CHARS", 24000, minimum=1000),
         use_hybrid_search=_get_bool("USE_HYBRID_SEARCH", True),
         reranker_provider=os.getenv("RERANKER_PROVIDER", "cross_encoder").strip().lower(),
         reranker_model=os.getenv(

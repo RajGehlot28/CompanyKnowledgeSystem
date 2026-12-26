@@ -81,6 +81,7 @@ def create_app(
         candidate_k=active_settings.candidate_k,
         reranker=active_reranker,
         rerank_top_k=active_settings.rerank_top_k,
+        rerank_keep_fused=active_settings.rerank_keep_fused,
         observability=active_observability,
     )
 
@@ -94,6 +95,7 @@ def create_app(
             model_name=active_settings.llm_model,
             provider_name=active_settings.llm_provider,
             capture_rag_context=active_settings.capture_rag_context,
+            max_context_chars=active_settings.max_context_chars,
         )
 
     ingestion_service = IngestionService(
