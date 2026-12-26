@@ -159,6 +159,7 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
             candidate_k=settings.candidate_k,
             reranker=reranker,
             rerank_top_k=settings.rerank_top_k,
+            rerank_keep_fused=settings.rerank_keep_fused,
             observability=observability,
         )
         rag_llm = create_llm_provider(settings)
@@ -172,6 +173,7 @@ async def _run_evaluation(args: argparse.Namespace) -> int:
             model_name=settings.llm_model,
             provider_name=settings.llm_provider,
             capture_rag_context=settings.capture_rag_context,
+            max_context_chars=settings.max_context_chars,
         )
 
         latest_summary = run_data["summary"]

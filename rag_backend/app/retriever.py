@@ -1,14 +1,19 @@
 """Dense and BM25 retrieval with ACL filtering, rank fusion and optional reranking."""
 
 from collections import Counter
+from dataclasses import replace
 import math
 import re
 from typing import Any
 
 from app.embedding_service import EmbeddingProvider
+from app.logger import get_logger
 from app.observability import ObservabilityManager, set_span_attributes
 from app.qdrant_store import QdrantStore, SearchHit
+from app.query_text import normalize_question, strip_company_name, swap_abbreviations
 from app.reranker import Reranker
+
+logger = get_logger(__name__)
 
 _RRF_K = 60
 _TOKEN_RE = re.compile(r"(?:#[0-9a-fA-F]{3,8}|\$?\d+(?:[.,]\d+)?%?|FY\d{2,4}|[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*)")
@@ -86,23 +91,43 @@ def _chunk_key(hit: SearchHit) -> tuple[str, int]:
     return (hit.document_id, hit.chunk_index)
 
 
-def _fuse_rankings(
-    dense_hits: list[SearchHit],
-    keyword_hits: list[SearchHit],
-    limit: int,
-) -> list[SearchHit]:
-    """Combine two rankings with Reciprocal Rank Fusion."""
+def _search_variants(question: str) -> list[str]:
+    """Return the query to search with, plus its other spelling if it has one."""
+    question = normalize_question(question)
+    query = strip_company_name(question)
+    if not tokenize_for_bm25(query):
+        query = question
+    swapped = swap_abbreviations(query)
+    return [query] if swapped.lower() == query.lower() else [query, swapped]
+
+
+def _fuse_rankings(rankings: list[list[SearchHit]], limit: int) -> list[SearchHit]:
+    """Combine rankings with Reciprocal Rank Fusion."""
     scores: dict[tuple[str, int], float] = {}
     hit_by_key: dict[tuple[str, int], SearchHit] = {}
-    for ranking in (dense_hits, keyword_hits):
+    for ranking in rankings:
         for rank, hit in enumerate(ranking, start=1):
             key = _chunk_key(hit)
-            # Dense hits come first so their similarity score is the one we keep
             hit_by_key.setdefault(key, hit)
             scores[key] = scores.get(key, 0.0) + 1.0 / (_RRF_K + rank)
 
-    ranked_keys = sorted(scores, key=lambda key: scores[key], reverse=True)
+    # Chunk identity breaks ties so the same question always gets the same order
+    ranked_keys = sorted(scores, key=lambda key: (-scores[key], key))
     return [hit_by_key[key] for key in ranked_keys[:limit]]
+
+
+def _merge_by_best_rank(rankings: list[list[SearchHit]]) -> list[SearchHit]:
+    """Merge rerank results of the same candidates, ordering each by its best position."""
+    if len(rankings) == 1:
+        return rankings[0]
+    best: dict[tuple[str, int], tuple[int, float, SearchHit]] = {}
+    for ranking in rankings:
+        for rank, hit in enumerate(ranking):
+            key = _chunk_key(hit)
+            entry = (rank, -hit.score, hit)
+            if key not in best or entry[:2] < best[key][:2]:
+                best[key] = entry
+    return [best[key][2] for key in sorted(best, key=lambda key: (*best[key][:2], key))]
 
 
 class VectorRetriever:
@@ -118,6 +143,7 @@ class VectorRetriever:
         candidate_k: int = 15,
         reranker: Reranker | None = None,
         rerank_top_k: int = 5,
+        rerank_keep_fused: int = 0,
         observability: ObservabilityManager | None = None,
     ) -> None:
         self.embedding_provider = embedding_provider
@@ -128,6 +154,7 @@ class VectorRetriever:
         self.candidate_k = max(candidate_k, top_k)
         self.reranker = reranker
         self.rerank_top_k = rerank_top_k
+        self.rerank_keep_fused = rerank_keep_fused
         self.observability = observability or ObservabilityManager.disabled()
 
     async def retrieve(
@@ -151,30 +178,40 @@ class VectorRetriever:
                 "input.value": question,
             },
         ) as span:
-            query_vector = self.embedding_provider.embed_query(question)
+            queries = _search_variants(question)
             needs_candidates = self.use_hybrid_search or self.reranker
-            dense_hits = await self.vector_store.search(
-                query_vector=query_vector,
-                top_k=self.candidate_k if needs_candidates else self.top_k,
-                role=role,
-                match_roles=match_roles,
+            dense_rankings = [
+                await self.vector_store.search(
+                    query_vector=self.embedding_provider.embed_query(query),
+                    top_k=self.candidate_k if needs_candidates else self.top_k,
+                    role=role,
+                    match_roles=match_roles,
+                )
+                for query in queries
+            ]
+            set_span_attributes(
+                span,
+                {
+                    "retrieval.queries": queries,
+                    "retrieval.dense_candidates": sum(len(hits) for hits in dense_rankings),
+                },
             )
-            set_span_attributes(span, {"retrieval.dense_candidates": len(dense_hits)})
 
             if self.use_hybrid_search:
                 candidates = await self._hybrid_candidates(
-                    span, question, dense_hits, role, match_roles
+                    span, queries, dense_rankings, role, match_roles
                 )
                 if not candidates:
                     set_span_attributes(span, {"retrieval.returned_chunks": 0})
                     return []
             else:
-                candidates = [h for h in dense_hits if h.score >= self.min_similarity_score]
+                fused = _fuse_rankings(dense_rankings, self.candidate_k)
+                candidates = [h for h in fused if h.score >= self.min_similarity_score]
 
             if pre_rerank_out is not None:
                 pre_rerank_out.extend(candidates)
 
-            hits = self._rerank(question, candidates)
+            hits = self._rerank(queries, candidates)
             set_span_attributes(
                 span,
                 {
@@ -191,8 +228,8 @@ class VectorRetriever:
     async def _hybrid_candidates(
         self,
         span: Any,
-        question: str,
-        dense_hits: list[SearchHit],
+        queries: list[str],
+        dense_rankings: list[list[SearchHit]],
         role: str,
         match_roles: list[str] | None,
     ) -> list[SearchHit]:
@@ -201,16 +238,19 @@ class VectorRetriever:
             role=role,
             match_roles=match_roles,
         )
-        bm25_results = _bm25_rank(question, authorized_chunks, top_k=self.candidate_k)
+        bm25_rankings = [
+            _bm25_rank(query, authorized_chunks, top_k=self.candidate_k) for query in queries
+        ]
 
-        best_dense = dense_hits[0].score if dense_hits else 0.0
-        best_term_count = max((matched for _, _, matched in bm25_results), default=0)
+        best_dense = max((hits[0].score for hits in dense_rankings if hits), default=0.0)
+        # Count matches on the query as asked: spelling out "VP" turns one term into two
+        best_term_count = max((matched for _, _, matched in bm25_rankings[0]), default=0)
         # A single shared keyword is not enough evidence to justify an LLM call
         unrelated = best_dense < self.min_similarity_score and best_term_count < 2
         set_span_attributes(
             span,
             {
-                "retrieval.bm25_hits": len(bm25_results),
+                "retrieval.bm25_hits": sum(len(ranking) for ranking in bm25_rankings),
                 "retrieval.best_dense_score": round(best_dense, 4),
                 "retrieval.short_circuited": unrelated,
             },
@@ -218,12 +258,13 @@ class VectorRetriever:
         if unrelated:
             return []
 
-        keyword_hits = [hit for hit, _, _ in bm25_results]
-        candidates = _fuse_rankings(dense_hits, keyword_hits, self.candidate_k)
+        keyword_rankings = [[hit for hit, _, _ in ranking] for ranking in bm25_rankings]
+        # Dense hits come first so their similarity score is the one we keep
+        candidates = _fuse_rankings([*dense_rankings, *keyword_rankings], self.candidate_k)
         set_span_attributes(span, {"retrieval.fused_candidates": len(candidates)})
         return candidates
 
-    def _rerank(self, question: str, candidates: list[SearchHit]) -> list[SearchHit]:
+    def _rerank(self, queries: list[str], candidates: list[SearchHit]) -> list[SearchHit]:
         if self.reranker is None:
             return candidates[: self.top_k]
 
@@ -231,12 +272,52 @@ class VectorRetriever:
             "rag.rerank",
             {"rerank.candidates_in": len(candidates), "rerank.top_k": self.rerank_top_k},
         ) as span:
-            hits = self.reranker.rerank(question, candidates, top_k=self.rerank_top_k)
+            rankings = [
+                self.reranker.rerank(query, candidates, top_k=len(candidates)) for query in queries
+            ]
+            hits, outcomes = self._select(candidates, _merge_by_best_rank(rankings))
+            for line in outcomes:
+                logger.debug("rerank %s", line)
             set_span_attributes(
                 span,
                 {
                     "rerank.returned_k": len(hits),
                     "rerank.top_score": hits[0].score if hits else 0.0,
+                    "rerank.chunks": outcomes,
                 },
             )
             return hits
+
+    def _select(
+        self,
+        candidates: list[SearchHit],
+        ranked: list[SearchHit],
+    ) -> tuple[list[SearchHit], list[str]]:
+        """Pick the final chunks and describe what happened to every candidate.
+
+        The top search hits are always kept. The reranker reads "VP" and "Vice
+        President" as different things and can bury the chunk that has the answer.
+        """
+        selected = ranked[: self.rerank_top_k]
+        selected_keys = {_chunk_key(hit) for hit in selected}
+        by_key = {_chunk_key(hit): hit for hit in ranked}
+        for hit in candidates[: self.rerank_keep_fused]:
+            key = _chunk_key(hit)
+            if key not in selected_keys:
+                selected_keys.add(key)
+                selected.append(by_key.get(key) or replace(hit, score=0.0))
+
+        outcomes: list[str] = []
+        for fused_rank, hit in enumerate(candidates, start=1):
+            key = _chunk_key(hit)
+            if key in selected_keys:
+                outcome = "kept"
+            elif key in by_key:
+                outcome = "dropped:rerank_top_k"
+            else:
+                outcome = "dropped:rerank_min_score"
+            score = by_key[key].score if key in by_key else "n/a"
+            outcomes.append(
+                f"{hit.filename}#{hit.chunk_index} fused_rank={fused_rank} score={score} {outcome}"
+            )
+        return selected, outcomes
