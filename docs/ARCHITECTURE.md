@@ -224,14 +224,12 @@ sequenceDiagram
    - Neutralize spoofed delimiter tags when the prompt is built, so existing documents are covered without re-ingesting. Uploads are scanned and the admin is warned.
 5. **System-prompt & secret leakage output guardrail (OWASP LLM02 / LLM07):** *(Done)*
    - Post-generation output filter scanning answers for leaked `SYSTEM_PROMPT` text, API key/token patterns, or accidental internal stack traces before sending responses to clients.
-6. **PII & sensitive-data redaction guardrail (OWASP LLM02):**
-   - Configurable regex/entity scrubber redacting sensitive patterns (API keys, payment cards, SSNs, credentials) in outputs **and** before exporting traces/prompts to external observability cloud services like Langfuse.
-7. **Adversarial red-team regression suite (`eval/red_team.json`):** *(Done)*
+6. **Adversarial red-team regression suite (`eval/red_team.json`):** *(Done)*
    - Automated test pack covering direct/indirect prompt injections, system-prompt extraction, cross-department ACL probing, and delimiter spoofing alongside the `N=80` golden dataset.
-8. **Enterprise governance, CSRF & cloud deployment:**
+7. **Enterprise governance, CSRF & cloud deployment:**
    - Automated `chat_history` retention/purge policy (configurable `90–365` days) and immutable security audit logs (logins, lockouts, ACL changes, department deletes, blocked injections) ready for SIEM shipping.
      - *(Done)* Chats and security events are deleted after 90 days (`CHAT_RETENTION_DAYS`, `SECURITY_EVENT_RETENTION_DAYS`), at startup and then daily.
      - *(Done)* `audit_log` records sign-ins, lockouts, user/department/document changes and admin chat views. A trigger blocks updates and deletes. Admins read it at `/audit.html`. Blocked injections are on the Security Events page.
      - Remaining: ship the audit log to a separate system, since a database owner can still remove the trigger.
    - Strict `Origin` check and enforced `COOKIE_SECURE` in production *(Done)*.
-   - Remaining: secret manager integration, optional Enterprise SSO (OIDC/SAML) + MFA, and cloud deployment (managed Qdrant + Render/AWS).
+   - Remaining: secret manager integration and cloud deployment (managed Qdrant + Render/AWS).
