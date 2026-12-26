@@ -35,6 +35,8 @@ class AskResponse(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     insufficient_context: bool = False
     role: UserRole
+    # The gateway counts these against the user's daily limit
+    total_tokens: int = 0
 
 
 class DocumentInfo(BaseModel):

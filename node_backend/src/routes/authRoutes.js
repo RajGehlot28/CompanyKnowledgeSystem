@@ -25,6 +25,12 @@ function createAuthRouter({ authService, config, requireAuth }) {
     message: { error: "Too many signup attempts. Please try again later." },
   });
 
+  const lockMinutes = Math.ceil(config.loginLockMs / 60000);
+  // Sent for every failed login, so it doesn't reveal which accounts exist or are locked
+  const loginFailedMessage =
+    "Invalid email or password. After several failed attempts, " +
+    `sign-in is paused for ${lockMinutes} minutes.`;
+
   function cookieOptions() {
     return {
       httpOnly: true,
@@ -72,7 +78,7 @@ function createAuthRouter({ authService, config, requireAuth }) {
 
       const result = await authService.login(email, password, normalizedPortal);
       if (!result) {
-        return res.status(401).json({ error: "Invalid email or password." });
+        return res.status(401).json({ error: loginFailedMessage });
       }
 
       res.cookie(config.sessionCookieName, result.token, cookieOptions());
