@@ -1,0 +1,13 @@
+Acme Cloud Technologies - Executive Pay Bands
+FICTIONAL SAMPLE DATA. Acme Cloud Technologies is a made-up company.
+
+This document is restricted to administrators.
+
+1. BASE SALARY BANDS (yearly, USD)
+The base salary of a Director is $160,000 to $200,000. The base salary of a Vice President is $215,000 to $275,000. The base salary of the CEO is $400,000 to $500,000.
+
+2. BONUS TARGETS
+The yearly bonus target is 15% of base salary for a Director, 25% for a Vice President and 50% for the CEO.
+
+3. SEVERANCE
+Severance is 3 months of base salary for a Director, 6 months for a Vice President and 12 months for the CEO.

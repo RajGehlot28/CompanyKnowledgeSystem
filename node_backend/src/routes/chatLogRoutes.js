@@ -2,6 +2,7 @@
 
 const express = require("express");
 const { DEPT_SLUG_RE } = require("../services/authService");
+const { DEMO_EMAILS } = require("../demo/demoData");
 const { AUDIT_ACTIONS } = require("../services/auditLog");
 
 function parseOptionalIsoDate(raw, label) {
@@ -38,7 +39,10 @@ function createChatLogRouter({ auditLog, database, requireAuth, requireRole }) {
       const search = rawSearch || null;
 
       const employees = await database.listChatEmployees({ department, search });
-      return res.status(200).json({ employees });
+      // Visitors of the public demo must not read each other's questions
+      return res.status(200).json({
+        employees: employees.filter((employee) => !DEMO_EMAILS.has(employee.email)),
+      });
     } catch (err) {
       return next(err);
     }
@@ -65,7 +69,7 @@ function createChatLogRouter({ auditLog, database, requireAuth, requireRole }) {
       }
 
       const user = await database.findUserById(userId);
-      if (!user) {
+      if (!user || DEMO_EMAILS.has(user.email)) {
         return res.status(404).json({ error: "User not found." });
       }
 

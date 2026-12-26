@@ -1965,3 +1965,9 @@ input[type="datetime-local"]:focus {
 .badge-event-medium { background: var(--amber-soft); color: #92400e; border: 1px solid var(--amber-border); }
 .event-excerpt { max-width: 320px; overflow-wrap: anywhere; }
 #auditShell .event-excerpt { min-width: 170px; }
+
+/* Public demo */
+.demo-box { display: grid; gap: 10px; margin-bottom: 20px; padding: 16px; border: 1px solid var(--primary-border); border-radius: 14px; background: var(--primary-soft); }
+.demo-box h2 { font-size: 1.05rem; }
+.demo-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--amber-border); border-radius: 12px; background: var(--amber-soft); color: #92400e; font-size: 0.85rem; }
+.demo-banner span { flex: 1 1 260px; }

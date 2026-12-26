@@ -1,0 +1,16 @@
+Acme Cloud Technologies - On-call and Incident Guide
+FICTIONAL SAMPLE DATA. Acme Cloud Technologies is a made-up company.
+
+This guide is for the engineering team.
+
+1. INCIDENT LEVELS
+SEV-1 means customers can't use the product. The on-call engineer must respond within 5 minutes. SEV-2 means an important feature is broken and needs a response within 30 minutes. SEV-3 is a minor problem and can wait for the next business day.
+
+2. ESCALATION
+Page the secondary engineer after 10 minutes without progress on a SEV-1. Page the VP of Engineering after 30 minutes.
+
+3. ROLLBACK
+Roll back the last deployment first, then investigate. Rollbacks don't need approval.
+
+4. REVIEW
+Write a blameless review within 5 business days of every SEV-1.

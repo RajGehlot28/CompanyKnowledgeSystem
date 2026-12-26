@@ -3,6 +3,7 @@
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { AuthError, EMAIL_RE, normalizeEmail } = require("../services/authService");
+const { DEMO_ACCOUNTS } = require("../demo/demoData");
 const { AUDIT_ACTIONS } = require("../services/auditLog");
 
 const VALID_PORTALS = new Set(["admin", "employee"]);
@@ -55,6 +56,9 @@ function createAuthRouter({ authService, auditLog, config, requireAuth }) {
 
   router.post("/signup", signupLimiter, async (req, res, next) => {
     try {
+      if (config.demoMode) {
+        return res.status(403).json({ error: "Sign up is turned off in this demo." });
+      }
       const { name, email, password, department } = req.body || {};
       if (typeof email !== "string" || typeof password !== "string") {
         return res.status(400).json({ error: "Email and password are required." });
@@ -113,6 +117,26 @@ function createAuthRouter({ authService, auditLog, config, requireAuth }) {
       return next(err);
     }
   });
+
+  if (config.demoMode) {
+    router.post("/demo", loginLimiter, async (req, res, next) => {
+      try {
+        const kind = req.body ? req.body.account : "";
+        if (typeof kind !== "string" || !Object.hasOwn(DEMO_ACCOUNTS, kind)) {
+          return res.status(400).json({ error: "Choose the employee or admin demo." });
+        }
+        const result = await authService.startDemoSession(kind);
+        await auditLog.record({ action: AUDIT_ACTIONS.LOGIN, actor: result.user, ip: req.ip });
+        res.cookie(config.sessionCookieName, result.token, cookieOptions());
+        return res.status(200).json({ user: result.user });
+      } catch (err) {
+        if (err instanceof AuthError) {
+          return res.status(err.statusCode).json({ error: err.message });
+        }
+        return next(err);
+      }
+    });
+  }
 
   router.post("/logout", async (req, res, next) => {
     try {

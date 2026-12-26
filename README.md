@@ -188,6 +188,12 @@ npm test
 
 ---
 
+## Public Demo
+
+`DEMO_MODE=true` adds "Try as Employee" and "Try as Admin" buttons, made-up documents and read-only accounts. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) to run it on one small AWS server.
+
+---
+
 ## Security Baseline
 
 - `crypto.scrypt` password hashing with unique per-user salts and `crypto.timingSafeEqual` verification.

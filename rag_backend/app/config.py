@@ -84,6 +84,8 @@ class Settings:
     embedding_model: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     embedding_api_key: str = ""
+    # Load the local models at startup instead of on the first question
+    preload_models: bool = False
 
     # LLM configuration (gemini | groq | openai | openai_compatible)
     llm_provider: str = "gemini"
@@ -214,6 +216,7 @@ def load_settings() -> Settings:
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip(),
         embedding_dimension=_get_int("EMBEDDING_DIMENSION", default_dim, minimum=1),
         embedding_api_key=embedding_api_key,
+        preload_models=_get_bool("PRELOAD_MODELS", False),
         llm_provider=llm_provider,
         llm_model=os.getenv("LLM_MODEL", "gemini-3.5-flash-lite").strip(),
         llm_api_key=llm_api_key,

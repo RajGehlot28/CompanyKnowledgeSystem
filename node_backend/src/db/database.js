@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   tokens BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, day)
 );
+
+CREATE TABLE IF NOT EXISTS usage_total (
+  day DATE PRIMARY KEY,
+  questions INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 const MIGRATE_SECURITY_EVENTS_SQL = `
@@ -367,6 +372,19 @@ class AppDatabase {
       [userId, maxQuestions, maxTokens]
     );
     return rows.length > 0;
+  }
+
+  /** Count one question for all accounts together. Returns today's count, or null at the limit. */
+  async claimTotalQuestion(maxQuestions) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO usage_total (day, questions)
+       VALUES ((NOW() AT TIME ZONE 'UTC')::date, 1)
+       ON CONFLICT (day) DO UPDATE SET questions = usage_total.questions + 1
+       WHERE usage_total.questions < $1
+       RETURNING questions`,
+      [maxQuestions]
+    );
+    return rows[0] ? rows[0].questions : null;
   }
 
   async addDailyTokens(userId, tokens) {
@@ -691,12 +709,13 @@ class AppDatabase {
     content,
     insufficientContext = null,
     sources = null,
+    createdAt = null,
   }) {
     const { rows } = await this.pool.query(
       `INSERT INTO chat_history (
          user_id, conversation_id, parent_id, role, content, insufficient_context, sources, created_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, COALESCE($8::timestamptz, NOW()))
        RETURNING id, user_id, conversation_id, parent_id, role, content, insufficient_context, sources, created_at`,
       [
         userId,
@@ -706,6 +725,7 @@ class AppDatabase {
         content,
         insufficientContext,
         sources !== null ? JSON.stringify(sources) : null,
+        createdAt,
       ]
     );
     return rows[0] || null;
@@ -771,11 +791,18 @@ class AppDatabase {
     };
   }
 
-  async recordSecurityEvent({ type, userId, userEmail, rules = [], excerpt = "" }) {
+  async recordSecurityEvent({
+    type,
+    userId,
+    userEmail,
+    rules = [],
+    excerpt = "",
+    createdAt = null,
+  }) {
     await this.pool.query(
-      `INSERT INTO security_events (event_type, user_id, user_email, rules, excerpt)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [type, userId, userEmail, rules, excerpt]
+      `INSERT INTO security_events (event_type, user_id, user_email, rules, excerpt, created_at)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()))`,
+      [type, userId, userEmail, rules, excerpt, createdAt]
     );
   }
 
@@ -850,11 +877,11 @@ class AppDatabase {
     };
   }
 
-  async recordAudit({ action, actorId, actorEmail, target, details, ip }) {
+  async recordAudit({ action, actorId, actorEmail, target, details, ip, createdAt = null }) {
     await this.pool.query(
-      `INSERT INTO audit_log (action, actor_id, actor_email, target, details, ip)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-      [action, actorId, actorEmail, target, JSON.stringify(details), ip]
+      `INSERT INTO audit_log (action, actor_id, actor_email, target, details, ip, created_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, COALESCE($7::timestamptz, NOW()))`,
+      [action, actorId, actorEmail, target, JSON.stringify(details), ip, createdAt]
     );
   }
 
@@ -875,6 +902,14 @@ class AppDatabase {
       [days, action, search, beforeId, limit + 1]
     );
     return { entries: rows.slice(0, limit), has_more: rows.length > limit };
+  }
+
+  async deleteUserChats(userIds, olderThanHours) {
+    await this.pool.query(
+      `DELETE FROM chat_history
+       WHERE user_id = ANY($1::int[]) AND created_at < NOW() - $2::int * INTERVAL '1 hour'`,
+      [userIds, olderThanHours]
+    );
   }
 
   async deleteOldChatMessages(days, batchSize) {

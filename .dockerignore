@@ -1,0 +1,8 @@
+# Used by the Node image, which is built from the project root
+**/.env
+**/.env.*
+**/node_modules
+.git
+rag_backend
+docs
+deploy

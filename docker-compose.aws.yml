@@ -1,0 +1,84 @@
+# Public demo on one small server. Adds Postgres and HTTPS to docker-compose.yml.
+# deploy/setup-server.sh writes a .env that loads both files, so `docker compose` is enough.
+x-logging: &small-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - node-backend
+    mem_limit: 100m
+    logging: *small-logs
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: postgres -c shared_buffers=64MB -c max_connections=30
+    environment:
+      POSTGRES_USER: knowledge
+      POSTGRES_DB: knowledge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U knowledge -d knowledge"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 250m
+    logging: *small-logs
+
+  qdrant:
+    mem_limit: 300m
+    logging: *small-logs
+
+  rag-backend:
+    environment:
+      PRELOAD_MODELS: "true"
+      # The models are inside the image
+      HF_HUB_OFFLINE: "1"
+      # Keeps memory use steady on a small server
+      MALLOC_ARENA_MAX: "2"
+      LANGFUSE_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    mem_limit: 1300m
+    logging: *small-logs
+
+  node-backend:
+    environment:
+      DATABASE_URL: postgres://knowledge:${POSTGRES_PASSWORD}@postgres:5432/knowledge
+      DB_SSL: "false"
+      DEMO_MODE: "true"
+      # Caddy is the one proxy in front of Node
+      TRUST_PROXY: "1"
+      # All visitors share two accounts, so the limit per account is the total limit
+      ASK_TOTAL_PER_DAY: ${ASK_TOTAL_PER_DAY:-300}
+      ASK_PER_DAY: ${ASK_TOTAL_PER_DAY:-300}
+      ASK_TOKENS_PER_DAY: ${ASK_TOKENS_PER_DAY:-3000000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 250m
+    logging: *small-logs
+
+volumes:
+  postgres_data:
+  caddy_data:
