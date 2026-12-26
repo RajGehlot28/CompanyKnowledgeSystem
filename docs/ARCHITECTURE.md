@@ -216,17 +216,17 @@ sequenceDiagram
 2. **Per-user `/api/ask` rate limiting & cost circuit breaker (OWASP LLM10 — Denial of Wallet):** *(Done, except the global circuit breaker)*
    - Add authenticated per-`user_id` rate limiting (e.g., `15` questions/`min`) + configurable daily query/token quota so one account cannot drain the Gemini API budget.
    - Add tighter upload rate limits and per-tenant/global circuit breaker with clean `429 Retry-After` responses.
-3. **Direct prompt-injection & jailbreak screening (OWASP LLM01):**
+3. **Direct prompt-injection & jailbreak screening (OWASP LLM01):** *(Done)*
    - Pre-LLM screening layer blocking or flagging override attempts (*"ignore previous instructions"*, *"reveal your system prompt"*, role-play jailbreaks, fake role/delimiter spoofing) before invoking Gemini.
    - Log every blocked attempt as a structured security event (exported to Langfuse when V5 is enabled).
-4. **Indirect prompt-injection defense (OWASP LLM01 — uploaded docs as untrusted data):**
+4. **Indirect prompt-injection defense (OWASP LLM01 — uploaded docs as untrusted data):** *(Done)*
    - Fence every retrieved chunk inside explicit delimiters (e.g., `<document_context>`) and instruct the LLM to treat retrieved document text strictly as passive data — never executable instructions.
-   - Escape/strip spoofed delimiter tags during text extraction/chunk formatting.
-5. **System-prompt & secret leakage output guardrail (OWASP LLM02 / LLM07):**
+   - Neutralize spoofed delimiter tags when the prompt is built, so existing documents are covered without re-ingesting. Uploads are scanned and the admin is warned.
+5. **System-prompt & secret leakage output guardrail (OWASP LLM02 / LLM07):** *(Done)*
    - Post-generation output filter scanning answers for leaked `SYSTEM_PROMPT` text, API key/token patterns, or accidental internal stack traces before sending responses to clients.
 6. **PII & sensitive-data redaction guardrail (OWASP LLM02):**
    - Configurable regex/entity scrubber redacting sensitive patterns (API keys, payment cards, SSNs, credentials) in outputs **and** before exporting traces/prompts to external observability cloud services like Langfuse.
-7. **Adversarial red-team regression suite (`eval/`):**
+7. **Adversarial red-team regression suite (`eval/red_team.json`):** *(Done)*
    - Automated test pack covering direct/indirect prompt injections, system-prompt extraction, cross-department ACL probing, and delimiter spoofing alongside the `N=80` golden dataset.
 8. **Enterprise governance, CSRF & cloud deployment:**
    - Automated `chat_history` retention/purge policy (configurable `90–365` days) and immutable security audit logs (logins, lockouts, ACL changes, department deletes, blocked injections) ready for SIEM shipping.
